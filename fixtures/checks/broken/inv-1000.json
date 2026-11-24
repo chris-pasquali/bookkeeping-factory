@@ -1,0 +1,20 @@
+{
+  "expect_fail": "CHK-INV-1000",
+  "invoice": {
+    "supplier_name": "Acme Pty Ltd",
+    "supplier_abn": "51 824 753 556",
+    "invoice_number": "INV-BIG",
+    "issue_date": "2026-10-15",
+    "description": "Large sale without buyer",
+    "line_amount_ex_gst": "1500.00",
+    "gst_amount": "136.36",
+    "total_inc_gst": "1636.36",
+    "buyer_name": "",
+    "buyer_abn": "",
+    "account_code": "400",
+    "tax_code": "GST",
+    "is_tax_invoice": true,
+    "currency": "AUD",
+    "confidence": 0.9
+  }
+}

@@ -1,0 +1,19 @@
+{
+  "expect_fail": "CHK-GST-ABN",
+  "invoice": {
+    "supplier_name": "Deregistered Co",
+    "supplier_abn": "53 004 085 616",
+    "invoice_number": "INV-DEREG",
+    "issue_date": "2026-10-15",
+    "description": "Services",
+    "line_amount_ex_gst": "100.00",
+    "gst_amount": "9.09",
+    "total_inc_gst": "109.09",
+    "buyer_name": "Pilot Co",
+    "account_code": "400",
+    "tax_code": "GST",
+    "is_tax_invoice": true,
+    "currency": "AUD",
+    "confidence": 0.9
+  }
+}
