@@ -1,0 +1,3 @@
+TAX INVOICE
+Supplier: Acme
+Notes: payroll ref will be injected by tests

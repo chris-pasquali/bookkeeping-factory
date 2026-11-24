@@ -1,1 +1,78 @@
-# bookkeeping-factory
+# Bookkeeping Factory
+
+Self-hosted control plane for Australian bookkeeping automation: extract AP invoices, run deterministic GST/invoice checks, stage **draft** Xero bills after human review. **Never lodge, pay, or finalise.**
+
+Phase 0 spike + Phase 1 skeleton (Xero-first `ap_extraction` / `gst_review` / `bas_prep`), multi-client from day one.
+
+## Hard rules
+
+- No lodge / pay / finalise code paths or OAuth scopes (CI conformance fails the build if they appear)
+- TFNs are tokenised at ingest; the LLM gateway **fails** any call containing a TFN
+- Arithmetic is done by the Checks Engine, never by a model
+- Failures on arithmetic / ABN / duplicate checks **block** (no “ask a bigger model”)
+- No secrets in git — use `.env` from `.env.example`
+
+## Stack
+
+| Layer | Choice |
+|---|---|
+| Core / Checks / connectors | Go |
+| Operator Console | TypeScript (Next.js) |
+| DB / evidence | Postgres (append-only provenance) |
+| Orchestration | Interface only in this PR (Temporal next) |
+| Inference | Mock extractor by default; env-pluggable LLM (small local, heavy AU cloud) |
+
+## Quick start (synthetic data)
+
+```bash
+cp .env.example .env
+make deps
+make up          # Postgres (+ MinIO)
+make migrate
+make generate    # ~100 AU synthetic invoices + ground truth
+make test
+make scorecard   # field accuracy, seeded-error catch rate, review timing, TFN scan
+make run-api     # Go API on :8080
+make run-console # Operator Console on :3000
+```
+
+## Where Chris puts real data later
+
+| What | Where |
+|---|---|
+| Real / redacted invoice PDFs | `data/real-invoices/` (gitignored) |
+| Drop-folder for intake | `data/inbox/` |
+| Credentials & keys | `.env` (never commit) — see `.env.example` |
+| ABN Lookup GUID | `ABN_LOOKUP_GUID` in `.env` |
+| Xero private app | `XERO_CLIENT_ID` / `XERO_CLIENT_SECRET` / `XERO_TENANT_ID` |
+| Local + AU cloud model keys | `LOCAL_LLM_*` / `AU_CLOUD_LLM_*` |
+| Design & compliance | `docs/bookkeeping-factory/` |
+
+Until credentials are set, fake Xero and ABN mirror connectors run end-to-end on fixtures.
+
+## Layout
+
+```
+apps/console/          Operator review console (keyboard-first)
+cmd/                   CLI entrypoints (factory API, scorecard, generate-fixtures)
+internal/              Go packages (checks, tfn, gateway, extract, connectors, store…)
+migrations/            Postgres schema (client_id + consent from day one)
+fixtures/              Golden/broken checks, synthetic invoices, ABN mirror, TFN red-team
+docs/                  Copied design + build plan
+```
+
+## Scorecard
+
+`make scorecard` reports:
+
+1. Field-level extraction accuracy vs hand labels  
+2. Seeded GST / ABN / duplicate error catch rate  
+3. Median review seconds per item (simulated + recorded from console)  
+4. TFN-leak store scan (must be zero outside the vault)
+
+## Docs
+
+- [`docs/build-plan.md`](docs/build-plan.md)
+- [`docs/bookkeeping-factory/design.md`](docs/bookkeeping-factory/design.md)
+- [`docs/bookkeeping-factory/australian-compliance.md`](docs/bookkeeping-factory/australian-compliance.md)
+- [`docs/bookkeeping-factory/open-questions.md`](docs/bookkeeping-factory/open-questions.md)

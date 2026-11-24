@@ -1,0 +1,18 @@
+{
+  "expect_fail": "CHK-INV-FIELDS",
+  "invoice": {
+    "supplier_name": "",
+    "supplier_abn": "51 824 753 556",
+    "invoice_number": "INV-X",
+    "issue_date": "2026-10-15",
+    "description": "Missing supplier name",
+    "line_amount_ex_gst": "50.00",
+    "gst_amount": "4.55",
+    "total_inc_gst": "54.55",
+    "account_code": "400",
+    "tax_code": "GST",
+    "is_tax_invoice": true,
+    "currency": "AUD",
+    "confidence": 0.5
+  }
+}

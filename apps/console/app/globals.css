@@ -1,0 +1,197 @@
+:root {
+  --bg: #0f1410;
+  --panel: #182019;
+  --ink: #e8eee6;
+  --muted: #9aab9a;
+  --accent: #c4a35a;
+  --pass: #6fbf73;
+  --fail: #e07a5f;
+  --line: #2a352c;
+  --focus: #e6d3a3;
+  --mono: "IBM Plex Mono", "SF Mono", ui-monospace, monospace;
+  --sans: "Source Sans 3", "Segoe UI", sans-serif;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html,
+body {
+  margin: 0;
+  padding: 0;
+  background:
+    radial-gradient(1200px 600px at 10% -10%, #243528 0%, transparent 55%),
+    radial-gradient(900px 500px at 100% 0%, #1a2220 0%, transparent 50%),
+    var(--bg);
+  color: var(--ink);
+  font-family: var(--sans);
+  min-height: 100%;
+}
+
+.topbar {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  padding: 1rem 1.25rem;
+  border-bottom: 1px solid var(--line);
+}
+
+.brand {
+  font-size: 1.35rem;
+  letter-spacing: 0.02em;
+  font-weight: 700;
+  color: var(--focus);
+}
+
+.hint {
+  color: var(--muted);
+  font-family: var(--mono);
+  font-size: 0.8rem;
+}
+
+main {
+  padding: 1rem 1.25rem 2rem;
+}
+
+.layout {
+  display: grid;
+  grid-template-columns: minmax(280px, 380px) 1fr;
+  gap: 1rem;
+  min-height: calc(100vh - 5rem);
+}
+
+@media (max-width: 860px) {
+  .layout {
+    grid-template-columns: 1fr;
+  }
+}
+
+.panel {
+  background: color-mix(in srgb, var(--panel) 92%, black);
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  overflow: hidden;
+}
+
+.panel h2 {
+  margin: 0;
+  padding: 0.75rem 1rem;
+  font-size: 0.85rem;
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+  color: var(--muted);
+  border-bottom: 1px solid var(--line);
+}
+
+.list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  max-height: calc(100vh - 10rem);
+  overflow: auto;
+}
+
+.list li {
+  padding: 0.7rem 1rem;
+  border-bottom: 1px solid var(--line);
+  cursor: pointer;
+  display: grid;
+  gap: 0.2rem;
+}
+
+.list li[aria-selected="true"] {
+  background: #243328;
+  outline: 1px solid var(--accent);
+  outline-offset: -1px;
+}
+
+.list .meta {
+  font-family: var(--mono);
+  font-size: 0.75rem;
+  color: var(--muted);
+}
+
+.badge {
+  display: inline-block;
+  font-family: var(--mono);
+  font-size: 0.7rem;
+  padding: 0.1rem 0.35rem;
+  border: 1px solid var(--line);
+  margin-right: 0.35rem;
+}
+
+.badge.pass {
+  color: var(--pass);
+  border-color: color-mix(in srgb, var(--pass) 50%, var(--line));
+}
+
+.badge.fail {
+  color: var(--fail);
+  border-color: color-mix(in srgb, var(--fail) 50%, var(--line));
+}
+
+.detail {
+  padding: 1rem;
+  display: grid;
+  gap: 1rem;
+}
+
+.detail pre {
+  white-space: pre-wrap;
+  font-family: var(--mono);
+  font-size: 0.8rem;
+  background: #101610;
+  padding: 0.75rem;
+  border: 1px solid var(--line);
+  margin: 0;
+  max-height: 280px;
+  overflow: auto;
+}
+
+.actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  align-items: center;
+}
+
+button {
+  font: inherit;
+  font-family: var(--mono);
+  background: transparent;
+  color: var(--ink);
+  border: 1px solid var(--accent);
+  padding: 0.45rem 0.8rem;
+  cursor: pointer;
+}
+
+button.primary {
+  background: var(--accent);
+  color: #1a1408;
+  font-weight: 700;
+}
+
+button:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
+}
+
+.attest {
+  display: flex;
+  gap: 0.5rem;
+  align-items: center;
+  font-size: 0.9rem;
+  color: var(--muted);
+}
+
+.timing {
+  font-family: var(--mono);
+  color: var(--muted);
+  font-size: 0.8rem;
+}
+
+.empty {
+  padding: 2rem 1rem;
+  color: var(--muted);
+}

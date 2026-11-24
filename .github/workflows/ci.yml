@@ -1,0 +1,45 @@
+name: ci
+
+on:
+  push:
+    branches: [main, "cursor/**"]
+  pull_request:
+    branches: [main]
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version: "1.22"
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: apps/console/package-lock.json
+
+      - name: Go modules
+        run: go mod tidy
+
+      - name: Generate synthetic fixtures
+        run: go run ./cmd/generate-fixtures
+
+      - name: Go tests
+        run: go test ./...
+
+      - name: Go vet
+        run: go vet ./...
+
+      - name: Scorecard on synthetic data
+        run: go run ./cmd/scorecard -fixtures fixtures/invoices
+
+      - name: Console install + typecheck
+        working-directory: apps/console
+        run: |
+          npm install
+          npm run typecheck
+          npm test --if-present

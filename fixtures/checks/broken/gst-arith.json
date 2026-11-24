@@ -1,0 +1,19 @@
+{
+  "expect_fail": "CHK-GST-ARITH",
+  "invoice": {
+    "supplier_name": "Acme Pty Ltd",
+    "supplier_abn": "51 824 753 556",
+    "invoice_number": "INV-BAD-GST",
+    "issue_date": "2026-10-15",
+    "description": "Widgets",
+    "line_amount_ex_gst": "100.00",
+    "gst_amount": "15.00",
+    "total_inc_gst": "115.00",
+    "buyer_name": "Pilot Co",
+    "account_code": "400",
+    "tax_code": "GST",
+    "is_tax_invoice": true,
+    "currency": "AUD",
+    "confidence": 0.9
+  }
+}
