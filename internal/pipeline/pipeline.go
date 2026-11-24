@@ -147,9 +147,6 @@ func (p *AP) BatchApprove(ctx context.Context, clientID, approverID string, item
 			_ = p.Xero.AttachPDF(ctx, ref, it.SourceRef)
 		}
 		it.Status = "staged"
-		it.CheckResults = it.CheckResults // keep
-		dec, _ := json.Marshal(ref)
-		_ = dec
 		p.Store.UpsertItem(it)
 		_, _ = p.Store.AppendProvenance(it.ID, clientID, map[string]any{
 			"event":      "stage_draft_bill",
