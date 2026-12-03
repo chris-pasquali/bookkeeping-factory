@@ -2,6 +2,8 @@ package pipeline
 
 import (
 	"context"
+	"fmt"
+	"strings"
 	"testing"
 
 	"github.com/chris-pasquali/bookkeeping-factory/internal/checks"
@@ -12,13 +14,18 @@ import (
 	"github.com/chris-pasquali/bookkeeping-factory/internal/tfn"
 )
 
-func TestIngestAndStageDraft(t *testing.T) {
+const (
+	clientA = "01JBKFAC000000000000000101"
+	clientB = "01JBKFAC000000000000000102"
+)
+
+func testAP(t *testing.T) (*AP, *xero.Fake, *store.Memory) {
+	t.Helper()
 	from := "2020-01-01"
 	mirror := abnconn.NewMirror([]abnconn.Entry{
 		{ABN: "51824753556", EntityName: "Acme", Active: true, GSTRegistered: true, GSTEffectiveFrom: &from},
 	})
 	mem := store.NewMemory()
-	clientID := "01JBKFAC000000000000000101"
 	fake := xero.NewFake()
 	ap := &AP{
 		Store:     mem,
@@ -28,23 +35,31 @@ func TestIngestAndStageDraft(t *testing.T) {
 		Xero:      fake,
 		Vault:     tfn.NewVault("test"),
 	}
-	text := `TAX INVOICE
+	return ap, fake, mem
+}
+
+func invoiceText(number, gst, total string) string {
+	return fmt.Sprintf(`TAX INVOICE
 Supplier: Acme Pty Ltd
 ABN: 51 824 753 556
-Invoice: INV-PIPE-1
+Invoice: %s
 Date: 2026-10-01
 Description: Widgets
 ex_gst: 100.00
-gst: 9.09
-total: 109.09
+gst: %s
+total: %s
 buyer: Pilot Co
 account: 400
 tax_code: GST
-`
-	item, err := ap.IngestDocument(context.Background(), clientID, "case-1", extract.Document{
-		ClientID: clientID,
+`, number, gst, total)
+}
+
+func TestIngestAndStageDraft(t *testing.T) {
+	ap, fake, mem := testAP(t)
+	item, err := ap.IngestDocument(context.Background(), clientA, "case-1", extract.Document{
+		ClientID: clientA,
 		Path:     "inline.txt",
-		Text:     text,
+		Text:     invoiceText("INV-PIPE-1", "10.00", "110.00"),
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -52,7 +67,7 @@ tax_code: GST
 	if item.BlocksStaging() {
 		t.Fatalf("unexpected block: %+v", item.CheckResults)
 	}
-	_, err = ap.BatchApprove(context.Background(), clientID, "op", []string{item.ID}, "test")
+	_, err = ap.BatchApprove(context.Background(), clientA, "op", []string{item.ID}, "test")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -67,4 +82,192 @@ tax_code: GST
 	if len(mem.Provenance()) == 0 {
 		t.Fatal("expected provenance records")
 	}
+}
+
+func TestBatchApproveRejectsBlockedWithoutApproval(t *testing.T) {
+	ap, fake, mem := testAP(t)
+	item, err := ap.IngestDocument(context.Background(), clientA, "case-1", extract.Document{
+		Path: "bad.txt",
+		Text: invoiceText("INV-BAD", "9.09", "109.09"),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if item.Status != "blocked" {
+		t.Fatalf("status %s, checks %+v", item.Status, item.CheckResults)
+	}
+	_, err = ap.BatchApprove(context.Background(), clientA, "op", []string{item.ID}, "nope")
+	if err == nil || !strings.Contains(err.Error(), "blocked") {
+		t.Fatalf("expected blocked error, got %v", err)
+	}
+	var se *HTTPStatusError
+	if !asStatus(err, &se) || se.Status != 400 {
+		t.Fatalf("expected HTTP 400, got %v", err)
+	}
+	if len(mem.ListApprovals("")) != 0 {
+		t.Fatalf("bogus approval recorded: %+v", mem.ListApprovals(""))
+	}
+	if len(fake.Bills()) != 0 {
+		t.Fatal("draft bill staged for a blocked item")
+	}
+}
+
+func TestBatchApproveIsIdempotent(t *testing.T) {
+	ap, fake, _ := testAP(t)
+	item, err := ap.IngestDocument(context.Background(), clientA, "case-1", extract.Document{
+		Path: "ok.txt",
+		Text: invoiceText("INV-ONCE", "10.00", "110.00"),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	first, err := ap.BatchApprove(context.Background(), clientA, "op", []string{item.ID}, "test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	second, err := ap.BatchApprove(context.Background(), clientA, "op", []string{item.ID}, "test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if first.ID != second.ID {
+		t.Fatalf("repeat approve created a new record %s vs %s", first.ID, second.ID)
+	}
+	if len(fake.Bills()) != 1 {
+		t.Fatalf("duplicate draft bills: %d", len(fake.Bills()))
+	}
+}
+
+func TestBatchApproveRejectsCrossClient(t *testing.T) {
+	ap, fake, mem := testAP(t)
+	a, err := ap.IngestDocument(context.Background(), clientA, "case-a", extract.Document{
+		Path: "a.txt", Text: invoiceText("INV-A", "10.00", "110.00"),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, err := ap.IngestDocument(context.Background(), clientB, "case-b", extract.Document{
+		Path: "b.txt", Text: invoiceText("INV-B", "10.00", "110.00"),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = ap.BatchApprove(context.Background(), clientA, "op", []string{a.ID, b.ID}, "mix")
+	if err == nil || !strings.Contains(err.Error(), "belongs to client") {
+		t.Fatalf("expected client isolation error, got %v", err)
+	}
+	if len(mem.ListApprovals("")) != 0 {
+		t.Fatal("approval recorded for a cross-client batch")
+	}
+	if len(fake.Bills()) != 0 {
+		t.Fatal("bill staged for a cross-client batch")
+	}
+}
+
+func TestSameBatchDuplicateBlocksSecond(t *testing.T) {
+	ap, fake, mem := testAP(t)
+	text := invoiceText("INV-DUP", "10.00", "110.00")
+	first, err := ap.IngestDocument(context.Background(), clientA, "case", extract.Document{Path: "1.txt", Text: text})
+	if err != nil {
+		t.Fatal(err)
+	}
+	second, err := ap.IngestDocument(context.Background(), clientA, "case", extract.Document{Path: "2.txt", Text: text})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if first.Status != "pending_review" {
+		t.Fatalf("first status %s", first.Status)
+	}
+	if second.Status != "blocked" {
+		t.Fatalf("second status %s, checks %+v", second.Status, second.CheckResults)
+	}
+	_, err = ap.BatchApprove(context.Background(), clientA, "op", []string{first.ID, second.ID}, "both")
+	if err == nil {
+		t.Fatal("expected the blocked duplicate to reject the batch")
+	}
+	if len(fake.Bills()) != 0 || len(mem.ListApprovals(clientA)) != 0 {
+		t.Fatal("duplicate batch staged or recorded an approval")
+	}
+	if _, err := ap.BatchApprove(context.Background(), clientA, "op", []string{first.ID}, "keep"); err != nil {
+		t.Fatal(err)
+	}
+	if len(fake.Bills()) != 1 {
+		t.Fatalf("bills %d", len(fake.Bills()))
+	}
+}
+
+func TestRecodeRerunsChecks(t *testing.T) {
+	ap, _, _ := testAP(t)
+	item, err := ap.IngestDocument(context.Background(), clientA, "case", extract.Document{
+		Path: "gated.txt",
+		Text: strings.Replace(invoiceText("INV-G", "10.00", "110.00"), "account: 400", "account: 999", 1),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if item.Status != "blocked" {
+		t.Fatalf("expected gated account to block, got %s %+v", item.Status, item.CheckResults)
+	}
+	code := "420"
+	reason := "wrong-account"
+	updated, err := ap.Recode(context.Background(), item.ID, FieldEdit{AccountCode: &code, Reason: reason, ReviewerID: "op"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if updated.Status != "pending_review" {
+		t.Fatalf("after recode status %s checks %+v", updated.Status, updated.CheckResults)
+	}
+	if updated.Extraction.AccountCode != "420" {
+		t.Fatalf("account %s", updated.Extraction.AccountCode)
+	}
+}
+
+func TestDecideRejectsWithoutStaging(t *testing.T) {
+	ap, fake, mem := testAP(t)
+	item, err := ap.IngestDocument(context.Background(), clientA, "case", extract.Document{
+		Path: "ok.txt", Text: invoiceText("INV-R", "10.00", "110.00"),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	updated, err := ap.Decide(context.Background(), item.ID, ReviewDecision{
+		Kind: "reject", Reason: "duplicate", Note: "already paid", ReviewerID: "op",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if updated.Status != "rejected" {
+		t.Fatalf("status %s", updated.Status)
+	}
+	if len(fake.Bills()) != 0 {
+		t.Fatal("reject staged a bill")
+	}
+	approvals := mem.ListApprovals(clientA)
+	if len(approvals) != 1 || approvals[0].Decision != "reject" {
+		t.Fatalf("approvals %+v", approvals)
+	}
+	_, err = ap.BatchApprove(context.Background(), clientA, "op", []string{item.ID}, "later")
+	if err == nil {
+		t.Fatal("rejected item was approved")
+	}
+}
+
+func TestUnknownClientDoesNotPanic(t *testing.T) {
+	ap, _, mem := testAP(t)
+	_, err := ap.IngestDocument(context.Background(), "not-a-client", "case", extract.Document{
+		Path: "x.txt", Text: invoiceText("INV-X", "10.00", "110.00"),
+	})
+	if err == nil || !strings.Contains(err.Error(), "unknown client_id") {
+		t.Fatalf("got %v", err)
+	}
+	if _, ok := mem.Client("not-a-client"); ok {
+		t.Fatal("unknown client appeared in the store")
+	}
+}
+
+func asStatus(err error, target **HTTPStatusError) bool {
+	se, ok := err.(*HTTPStatusError)
+	if ok {
+		*target = se
+	}
+	return ok
 }

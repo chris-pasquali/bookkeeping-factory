@@ -8,10 +8,21 @@ const root = join(dirname(fileURLToPath(import.meta.url)), "..");
 
 test("console page is keyboard-first review surface", () => {
   const page = readFileSync(join(root, "app/page.tsx"), "utf8");
+  const layout = readFileSync(join(root, "app/layout.tsx"), "utf8");
   assert.match(page, /keydown/);
   assert.match(page, /Batch approve/);
   assert.match(page, /attest/);
   assert.match(page, /review_seconds|timing/);
+  assert.match(page, /Select all clean/);
+  assert.match(page, /Save & re-check/);
+  assert.match(page, /Query client/);
+  assert.match(page, /make demo/);
+  assert.doesNotMatch(page, /make scorecard/);
+  assert.match(layout, /x\/space select/);
+  assert.match(layout, /e edit/);
+  assert.match(layout, /r reject/);
+  assert.match(layout, /Cmd\/Ctrl\+Enter approve/);
+  assert.doesNotMatch(layout, /space open/);
 });
 
 test("no lodge/pay/finalise in console sources", () => {

@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/chris-pasquali/bookkeeping-factory/internal/checks"
@@ -16,11 +17,56 @@ import (
 	"github.com/chris-pasquali/bookkeeping-factory/internal/store"
 	"github.com/chris-pasquali/bookkeeping-factory/internal/tfn"
 	"github.com/oklog/ulid/v2"
+	"github.com/shopspring/decimal"
 )
+
+// HTTPStatusError is a client error with an HTTP status. The API maps it
+// onto the response; other errors stay 500.
+type HTTPStatusError struct {
+	Status  int
+	Message string
+}
+
+func (e *HTTPStatusError) Error() string {
+	if e == nil {
+		return ""
+	}
+	return e.Message
+}
+
+func statusErr(status int, msg string) error {
+	return &HTTPStatusError{Status: status, Message: msg}
+}
+
+// FieldEdit is a reviewer recode. Nil fields are left unchanged.
+type FieldEdit struct {
+	AccountCode     *string `json:"account_code"`
+	TaxCode         *string `json:"tax_code"`
+	SupplierName    *string `json:"supplier_name"`
+	SupplierABN     *string `json:"supplier_abn"`
+	InvoiceNumber   *string `json:"invoice_number"`
+	IssueDate       *string `json:"issue_date"`
+	Description     *string `json:"description"`
+	BuyerName       *string `json:"buyer_name"`
+	BuyerABN        *string `json:"buyer_abn"`
+	LineAmountExGST *string `json:"line_amount_ex_gst"`
+	GSTAmount       *string `json:"gst_amount"`
+	TotalIncGST     *string `json:"total_inc_gst"`
+	Reason          string  `json:"reason"`
+	ReviewerID      string  `json:"reviewer_id"`
+}
+
+// ReviewDecision is a reject, defer, or client-query action.
+type ReviewDecision struct {
+	Kind       string `json:"decision"`
+	Reason     string `json:"reason"`
+	Note       string `json:"note"`
+	ReviewerID string `json:"reviewer_id"`
+}
 
 // AP processes documents → tokenise → extract → checks → review queue.
 type AP struct {
-	Store     *store.Memory
+	Store     store.Store
 	Extractor extract.Extractor
 	Checks    *checks.Engine
 	ABN       checks.ABNLookup
@@ -29,6 +75,9 @@ type AP struct {
 }
 
 func (p *AP) IngestDocument(ctx context.Context, clientID, caseID string, doc extract.Document) (domain.Item, error) {
+	if _, ok := p.Store.Client(clientID); !ok {
+		return domain.Item{}, statusErr(400, "unknown client_id")
+	}
 	tok, err := tfn.Tokenise(doc.Text, p.Vault)
 	if err != nil {
 		return domain.Item{}, err
@@ -41,45 +90,36 @@ func (p *AP) IngestDocument(ctx context.Context, clientID, caseID string, doc ex
 		return domain.Item{}, err
 	}
 
-	priors := p.priorBills(clientID)
-	results := p.Checks.RunAll(checks.Context{
-		Invoice:    inv,
-		ClientID:   clientID,
-		ABN:        p.ABN,
-		Chart:      chartAdapter{p.Store},
-		PriorBills: priors,
-		Now:        time.Now().UTC(),
-	})
-
-	status := "pending_review"
-	if checks.AnyBlocking(results) {
-		status = "blocked"
-	}
-
 	item := domain.Item{
-		ID:           ulid.Make().String(),
-		CaseID:       caseID,
-		ClientID:     clientID,
-		Kind:         "ap_invoice",
-		SourceRef:    doc.Path,
-		SourceText:   doc.Text,
-		Extraction:   inv,
-		CheckResults: results,
-		Status:       status,
-		Confidence:   inv.Confidence,
-		CreatedAt:    time.Now().UTC(),
+		ID:         ulid.Make().String(),
+		CaseID:     caseID,
+		ClientID:   clientID,
+		Kind:       "ap_invoice",
+		SourceRef:  doc.Path,
+		SourceText: doc.Text,
+		Extraction: inv,
+		Confidence: inv.Confidence,
+		CreatedAt:  time.Now().UTC(),
+	}
+	item.CheckResults = p.runChecks(item)
+	if checks.AnyBlocking(item.CheckResults) {
+		item.Status = "blocked"
+	} else {
+		item.Status = "pending_review"
 	}
 	p.Store.UpsertItem(item)
 
-	_, _ = p.Store.AppendProvenance(item.ID, clientID, map[string]any{
-		"event":          "ingest_extract_checks",
-		"extractor":      p.Extractor.Name(),
-		"tfn_tokens":     tok.Tokens,
-		"check_results":  results,
-		"extraction":     inv,
-		"source_ref":     doc.Path,
-		"status":         status,
-	})
+	if _, err := p.Store.AppendProvenance(item.ID, clientID, map[string]any{
+		"event":         "ingest_extract_checks",
+		"extractor":     p.Extractor.Name(),
+		"tfn_tokens":    tok.Tokens,
+		"check_results": item.CheckResults,
+		"extraction":    inv,
+		"source_ref":    doc.Path,
+		"status":        item.Status,
+	}); err != nil {
+		return domain.Item{}, err
+	}
 	return item, nil
 }
 
@@ -99,85 +139,382 @@ func (p *AP) ProcessItems(ctx context.Context, clientID string, itemIDs []string
 	return res, nil
 }
 
-// BatchApprove records attestation and optionally stages DRAFT bills for non-blocked items.
+// BatchApprove stages DRAFT bills for a single client's pending items.
+// Blocked, missing, or cross-client items are rejected and no approval is
+// recorded. A repeat of an already-staged batch returns the existing approval
+// and does not create another draft bill.
 func (p *AP) BatchApprove(ctx context.Context, clientID, approverID string, itemIDs []string, note string) (domain.ApprovalRecord, error) {
-	payload, _ := json.Marshal(itemIDs)
-	sum := sha256.Sum256(payload)
+	if len(itemIDs) == 0 {
+		return domain.ApprovalRecord{}, statusErr(400, "no items to approve")
+	}
+	if _, ok := p.Store.Client(clientID); !ok {
+		return domain.ApprovalRecord{}, statusErr(400, "unknown client_id")
+	}
+	items, stagedN, err := p.loadApprovalItems(clientID, itemIDs)
+	if err != nil {
+		return domain.ApprovalRecord{}, err
+	}
+	if stagedN == len(items) {
+		if rec, ok := p.Store.LatestApproval(clientID, itemIDs); ok && rec.Decision == "approve" {
+			return rec, nil
+		}
+		return domain.ApprovalRecord{}, statusErr(409, "items are already staged")
+	}
+	if stagedN > 0 {
+		if rec, ok := p.Store.LatestApproval(clientID, itemIDs); ok && rec.Decision == "approve" {
+			return p.stageAll(ctx, rec, items)
+		}
+		return domain.ApprovalRecord{}, statusErr(409, "batch mixes already-staged items with items still awaiting approval")
+	}
+
+	for i := range items {
+		results := p.runChecks(items[i])
+		items[i].CheckResults = results
+		if checks.AnyBlocking(results) {
+			items[i].Status = "blocked"
+			p.Store.UpsertItem(items[i])
+			if _, err := p.Store.AppendProvenance(items[i].ID, clientID, map[string]any{
+				"event":         "approve_rejected",
+				"reason":        "blocked",
+				"check_results": results,
+			}); err != nil {
+				return domain.ApprovalRecord{}, err
+			}
+			return domain.ApprovalRecord{}, statusErr(400, fmt.Sprintf("item %s is blocked and cannot be approved: %s", items[i].ID, blockReason(items[i])))
+		}
+		p.Store.UpsertItem(items[i])
+	}
+
+	sum, err := hashItemIDs(itemIDs)
+	if err != nil {
+		return domain.ApprovalRecord{}, err
+	}
+	if approverID == "" {
+		approverID = "operator"
+	}
 	approval := domain.ApprovalRecord{
 		ID:                    ulid.Make().String(),
 		ClientID:              clientID,
-		ItemIDs:               itemIDs,
+		CaseID:                sharedCaseID(items),
+		ItemIDs:               append([]string{}, itemIDs...),
 		ApproverID:            approverID,
 		ApproverRole:          "bookkeeper",
 		Decision:              "approve",
 		Note:                  note,
-		RenderedPayloadSHA256: hex.EncodeToString(sum[:]),
+		RenderedPayloadSHA256: sum,
 		Attested:              true,
 		ApprovedAt:            time.Now().UTC(),
 	}
 	p.Store.SaveApproval(approval)
+	return p.stageAll(ctx, approval, items)
+}
 
+// Recode applies reviewer edits and re-runs the Checks Engine.
+func (p *AP) Recode(ctx context.Context, itemID string, edit FieldEdit) (domain.Item, error) {
+	if strings.TrimSpace(edit.Reason) == "" {
+		return domain.Item{}, statusErr(400, "reason is required to recode")
+	}
+	it, ok := p.Store.GetItem(itemID)
+	if !ok {
+		return domain.Item{}, statusErr(404, "item not found")
+	}
+	if it.Status == "staged" || it.Status == "approved" {
+		return domain.Item{}, statusErr(409, "staged items cannot be recoded")
+	}
+	before := it.Extraction
+	if err := applyEdit(&it.Extraction, edit); err != nil {
+		return domain.Item{}, statusErr(400, err.Error())
+	}
+	it.CheckResults = p.runChecks(it)
+	if checks.AnyBlocking(it.CheckResults) {
+		it.Status = "blocked"
+	} else {
+		it.Status = "pending_review"
+	}
+	it.DecisionReason = strings.TrimSpace(edit.Reason)
+	p.Store.UpsertItem(it)
+	if _, err := p.Store.AppendProvenance(it.ID, it.ClientID, map[string]any{
+		"event":         "recode",
+		"reason":        it.DecisionReason,
+		"reviewer_id":   edit.ReviewerID,
+		"before":        before,
+		"after":         it.Extraction,
+		"status":        it.Status,
+		"check_results": it.CheckResults,
+	}); err != nil {
+		return domain.Item{}, err
+	}
+	return it, nil
+}
+
+// Decide records reject, defer, or query-client. It does not stage a bill.
+func (p *AP) Decide(ctx context.Context, itemID string, decision ReviewDecision) (domain.Item, error) {
+	var status string
+	switch decision.Kind {
+	case "reject":
+		status = "rejected"
+	case "defer":
+		status = "deferred"
+	case "query":
+		status = "awaiting_client"
+	default:
+		return domain.Item{}, statusErr(400, "decision must be reject, defer, or query")
+	}
+	if strings.TrimSpace(decision.Reason) == "" {
+		return domain.Item{}, statusErr(400, "reason is required")
+	}
+	it, ok := p.Store.GetItem(itemID)
+	if !ok {
+		return domain.Item{}, statusErr(404, "item not found")
+	}
+	if it.Status == "staged" || it.Status == "approved" {
+		return domain.Item{}, statusErr(409, "staged items cannot be changed with this action")
+	}
+	reviewer := decision.ReviewerID
+	if reviewer == "" {
+		reviewer = "operator"
+	}
+	sum, err := hashItemIDs([]string{it.ID})
+	if err != nil {
+		return domain.Item{}, err
+	}
+	it.Status = status
+	it.DecisionReason = strings.TrimSpace(decision.Reason)
+	it.DecisionNote = strings.TrimSpace(decision.Note)
+	approval := domain.ApprovalRecord{
+		ID:                    ulid.Make().String(),
+		ClientID:              it.ClientID,
+		CaseID:                it.CaseID,
+		ItemIDs:               []string{it.ID},
+		ApproverID:            reviewer,
+		ApproverRole:          "bookkeeper",
+		Decision:              decision.Kind,
+		Note:                  it.DecisionNote,
+		RenderedPayloadSHA256: sum,
+		Attested:              true,
+		ApprovedAt:            time.Now().UTC(),
+	}
+	p.Store.SaveApproval(approval)
+	p.Store.UpsertItem(it)
+	if _, err := p.Store.AppendProvenance(it.ID, it.ClientID, map[string]any{
+		"event":       "review_decision",
+		"decision":    decision.Kind,
+		"reason":      it.DecisionReason,
+		"note":        it.DecisionNote,
+		"reviewer_id": reviewer,
+		"approval":    approval.ID,
+		"status":      it.Status,
+	}); err != nil {
+		return domain.Item{}, err
+	}
+	return it, nil
+}
+
+func (p *AP) loadApprovalItems(clientID string, itemIDs []string) ([]domain.Item, int, error) {
+	items := make([]domain.Item, 0, len(itemIDs))
+	seen := map[string]struct{}{}
+	stagedN := 0
 	for _, id := range itemIDs {
+		if _, dup := seen[id]; dup {
+			return nil, 0, statusErr(400, "duplicate item id in batch: "+id)
+		}
+		seen[id] = struct{}{}
 		it, ok := p.Store.GetItem(id)
 		if !ok {
-			continue
+			return nil, 0, statusErr(400, "item not found: "+id)
 		}
-		if it.BlocksStaging() {
+		if it.ClientID != clientID {
+			return nil, 0, statusErr(400, fmt.Sprintf("item %s belongs to client %s, not %s", id, it.ClientID, clientID))
+		}
+		switch it.Status {
+		case "pending_review":
+		case "staged", "approved":
+			stagedN++
+		case "blocked":
+			return nil, 0, statusErr(400, fmt.Sprintf("item %s is blocked and cannot be approved: %s", id, blockReason(it)))
+		default:
+			return nil, 0, statusErr(400, fmt.Sprintf("item %s has status %s and cannot be approved", id, it.Status))
+		}
+		items = append(items, it)
+	}
+	return items, stagedN, nil
+}
+
+func (p *AP) stageAll(ctx context.Context, approval domain.ApprovalRecord, items []domain.Item) (domain.ApprovalRecord, error) {
+	for _, it := range items {
+		cur, ok := p.Store.GetItem(it.ID)
+		if !ok {
+			return approval, statusErr(400, "item not found: "+it.ID)
+		}
+		if cur.Status == "staged" || cur.Status == "approved" {
 			continue
 		}
 		draft := domain.BillDraft{
-			ContactName:   it.Extraction.SupplierName,
-			ContactABN:    it.Extraction.SupplierABN,
-			InvoiceNumber: it.Extraction.InvoiceNumber,
-			Date:          it.Extraction.IssueDate,
-			LineAmount:    it.Extraction.LineAmountExGST,
-			GSTAmount:     it.Extraction.GSTAmount,
-			Total:         it.Extraction.TotalIncGST,
-			AccountCode:   it.Extraction.AccountCode,
-			TaxType:       it.Extraction.TaxCode,
-			Description:   it.Extraction.Description,
+			ContactName:   cur.Extraction.SupplierName,
+			ContactABN:    cur.Extraction.SupplierABN,
+			InvoiceNumber: cur.Extraction.InvoiceNumber,
+			Date:          cur.Extraction.IssueDate,
+			LineAmount:    cur.Extraction.LineAmountExGST,
+			GSTAmount:     cur.Extraction.GSTAmount,
+			Total:         cur.Extraction.TotalIncGST,
+			AccountCode:   cur.Extraction.AccountCode,
+			TaxType:       cur.Extraction.TaxCode,
+			Description:   cur.Extraction.Description,
 			Status:        "DRAFT",
-			PDFPath:       it.SourceRef,
+			PDFPath:       cur.SourceRef,
 		}
 		ref, err := p.Xero.StageDraftBill(ctx, draft, approval)
 		if err != nil {
 			return approval, err
 		}
-		if it.SourceRef != "" {
-			_ = p.Xero.AttachPDF(ctx, ref, it.SourceRef)
+		bill := draft
+		cur.Status = "staged"
+		cur.StagedLedgerID = ref.LedgerID
+		cur.StagedBill = &bill
+		p.Store.UpsertItem(cur)
+		if cur.SourceRef != "" {
+			if err := p.Xero.AttachPDF(ctx, ref, cur.SourceRef); err != nil {
+				_, _ = p.Store.AppendProvenance(cur.ID, cur.ClientID, map[string]any{
+					"event":      "stage_draft_bill",
+					"staged_ref": ref.LedgerID,
+					"approval":   approval.ID,
+					"attach_err": err.Error(),
+				})
+				return approval, err
+			}
 		}
-		it.Status = "staged"
-		p.Store.UpsertItem(it)
-		_, _ = p.Store.AppendProvenance(it.ID, clientID, map[string]any{
+		if _, err := p.Store.AppendProvenance(cur.ID, cur.ClientID, map[string]any{
 			"event":      "stage_draft_bill",
-			"staged_ref": ref,
+			"staged_ref": ref.LedgerID,
 			"approval":   approval.ID,
-		})
+			"status":     "DRAFT",
+		}); err != nil {
+			return approval, err
+		}
 	}
 	return approval, nil
 }
 
-func (p *AP) priorBills(clientID string) []checks.PriorBill {
+func (p *AP) runChecks(it domain.Item) []domain.CheckResult {
+	return p.Checks.RunAll(checks.Context{
+		Invoice:    it.Extraction,
+		ClientID:   it.ClientID,
+		ABN:        p.ABN,
+		Chart:      chartAdapter{p.Store},
+		PriorBills: p.priorBills(it.ClientID, it.ID),
+		Now:        time.Now().UTC(),
+	})
+}
+
+func (p *AP) priorBills(clientID, excludeID string) []checks.PriorBill {
 	var out []checks.PriorBill
 	for _, it := range p.Store.ListItems(clientID, "") {
-		if it.Status != "staged" && it.Status != "approved" {
+		if it.ID == excludeID {
+			continue
+		}
+		switch it.Status {
+		case "staged", "approved", "pending_review":
+		default:
 			continue
 		}
 		d, err := time.Parse("2006-01-02", it.Extraction.IssueDate)
 		if err != nil {
 			continue
 		}
+		amount := it.Extraction.TotalIncGST
+		if amount.IsZero() {
+			amount = it.Extraction.LineAmountExGST.Add(it.Extraction.GSTAmount)
+		}
 		out = append(out, checks.PriorBill{
 			SupplierABN:   it.Extraction.SupplierABN,
 			InvoiceNumber: it.Extraction.InvoiceNumber,
-			Amount:        it.Extraction.TotalIncGST,
+			Amount:        amount,
 			IssueDate:     d,
 		})
 	}
 	return out
 }
 
-type chartAdapter struct{ s *store.Memory }
+func applyEdit(inv *domain.ExtractedInvoice, edit FieldEdit) error {
+	set := func(dst *string, src *string) {
+		if src != nil {
+			*dst = strings.TrimSpace(*src)
+		}
+	}
+	set(&inv.AccountCode, edit.AccountCode)
+	set(&inv.TaxCode, edit.TaxCode)
+	set(&inv.SupplierName, edit.SupplierName)
+	set(&inv.SupplierABN, edit.SupplierABN)
+	set(&inv.InvoiceNumber, edit.InvoiceNumber)
+	set(&inv.IssueDate, edit.IssueDate)
+	set(&inv.Description, edit.Description)
+	set(&inv.BuyerName, edit.BuyerName)
+	set(&inv.BuyerABN, edit.BuyerABN)
+	if err := setDec(&inv.LineAmountExGST, edit.LineAmountExGST); err != nil {
+		return fmt.Errorf("line_amount_ex_gst: %w", err)
+	}
+	if err := setDec(&inv.GSTAmount, edit.GSTAmount); err != nil {
+		return fmt.Errorf("gst_amount: %w", err)
+	}
+	if err := setDec(&inv.TotalIncGST, edit.TotalIncGST); err != nil {
+		return fmt.Errorf("total_inc_gst: %w", err)
+	}
+	return nil
+}
+
+func setDec(dst *decimal.Decimal, raw *string) error {
+	if raw == nil {
+		return nil
+	}
+	d, err := decimal.NewFromString(strings.TrimSpace(*raw))
+	if err != nil {
+		return fmt.Errorf("invalid amount %q", *raw)
+	}
+	*dst = d
+	return nil
+}
+
+func hashItemIDs(ids []string) (string, error) {
+	payload, err := json.Marshal(ids)
+	if err != nil {
+		return "", err
+	}
+	sum := sha256.Sum256(payload)
+	return hex.EncodeToString(sum[:]), nil
+}
+
+func sharedCaseID(items []domain.Item) string {
+	if len(items) == 0 {
+		return ""
+	}
+	id := items[0].CaseID
+	for _, it := range items[1:] {
+		if it.CaseID != id {
+			return ""
+		}
+	}
+	return id
+}
+
+func blockReason(it domain.Item) string {
+	parts := make([]string, 0)
+	for _, c := range it.CheckResults {
+		if !c.Blocks() {
+			continue
+		}
+		if c.Detail != "" {
+			parts = append(parts, c.CheckID+": "+c.Detail)
+		} else {
+			parts = append(parts, c.CheckID)
+		}
+	}
+	if len(parts) == 0 {
+		return "blocked"
+	}
+	return strings.Join(parts, "; ")
+}
+
+type chartAdapter struct{ s store.Store }
 
 func (c chartAdapter) Get(clientID, code string) (domain.Account, bool) {
 	return c.s.GetAccount(clientID, code)

@@ -9,6 +9,6 @@ Produces ~100 Australian-style tax invoices with:
 - `.truth.json` hand-label ground truth + `seeded_errors`
 - `ground-truth.json` / `manifest.json` corpus index
 
-Seeded errors (caught by Checks Engine): `CHK-GST-ARITH`, `CHK-GST-ABN`, `CHK-DUP-PAYMENT`.
+GST on clean invoices is 10% of the ex-GST amount (`ex_gst / 10`), rounded half away from zero to the cent, and the total is ex-GST + GST. Seeded errors (caught by Checks Engine): `CHK-GST-ARITH`, `CHK-GST-ABN`, `CHK-DUP-PAYMENT`. The deregistered ABN is used only on `CHK-GST-ABN` seeds.
 
 Do not commit generated files — CI regenerates them.

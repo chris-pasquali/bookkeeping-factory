@@ -1,4 +1,4 @@
-.PHONY: deps up down migrate generate test scorecard run-api run-console lint ci console-install
+.PHONY: deps up down migrate generate test scorecard run-api run-console demo lint ci console-install
 
 export GOFLAGS ?=
 DATABASE_URL ?= postgres://factory:factory@localhost:5432/bookkeeping?sslmode=disable
@@ -29,6 +29,10 @@ scorecard:
 
 run-api:
 	go run ./cmd/factory serve
+
+# Generate the synthetic corpus and serve the API with that queue loaded.
+demo: generate
+	go run ./cmd/factory serve -seed-fixtures fixtures/invoices
 
 run-console:
 	cd apps/console && npm run dev

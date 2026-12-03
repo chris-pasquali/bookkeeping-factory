@@ -12,7 +12,7 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
       <body>
         <header className="topbar">
           <div className="brand">Bookkeeping Factory</div>
-          <div className="hint">j/k move · a approve · space open · Esc clear</div>
+          <div className="hint">j/k move · x/space select · e edit · r reject · Cmd/Ctrl+Enter approve · Esc clear</div>
         </header>
         <main>{children}</main>
       </body>

@@ -8,7 +8,7 @@ Phase 0 spike + Phase 1 skeleton (Xero-first `ap_extraction` / `gst_review` / `b
 
 - No lodge / pay / finalise code paths or OAuth scopes (CI conformance fails the build if they appear)
 - TFNs are tokenised at ingest; the LLM gateway **fails** any call containing a TFN
-- Arithmetic is done by the Checks Engine, never by a model
+- Arithmetic is done by the Checks Engine, never by a model. Australian GST is 10% of the ex-GST amount (1/11 of the GST-inclusive total). GST-free (`FRE`) and BAS Excluded lines must have zero GST, and ex-GST + GST must equal the total.
 - Failures on arithmetic / ABN / duplicate checks **block** (no “ask a bigger model”)
 - No secrets in git — use `.env` from `.env.example`
 
@@ -32,9 +32,12 @@ make migrate
 make generate    # ~100 AU synthetic invoices + ground truth
 make test
 make scorecard   # field accuracy, seeded-error catch rate, review timing, TFN scan
-make run-api     # Go API on :8080
+make demo        # generate, then serve the API with those invoices loaded (:8080)
+make run-api     # Go API on :8080 (empty queue until you load or use make demo)
 make run-console # Operator Console on :3000
 ```
+
+`make scorecard` measures the corpus in its own process. It does not fill a running API. Use `make demo`, or `go run ./cmd/factory load -dir fixtures/invoices` against an API that is already up. `factory load` reads `.txt` and `.pdf` only and takes each invoice's `client_id` from `ground-truth.json`.
 
 ## Where Chris puts real data later
 

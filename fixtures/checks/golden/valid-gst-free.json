@@ -1,0 +1,17 @@
+{
+  "supplier_name": "Acme Pty Ltd",
+  "supplier_abn": "51 824 753 556",
+  "invoice_number": "INV-FRE-1",
+  "issue_date": "2026-10-15",
+  "description": "GST-free food",
+  "line_amount_ex_gst": "80.00",
+  "gst_amount": "0.00",
+  "total_inc_gst": "80.00",
+  "buyer_name": "Pilot Co Pty Ltd",
+  "buyer_abn": "33 102 417 032",
+  "account_code": "400",
+  "tax_code": "FRE",
+  "is_tax_invoice": true,
+  "currency": "AUD",
+  "confidence": 0.97
+}

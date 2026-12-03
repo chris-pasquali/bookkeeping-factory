@@ -145,12 +145,30 @@ func Generate(opts Options) error {
 
 	manifest := []domain.GroundTruth{}
 
+	cleanSuppliers := make([]struct {
+		ABN  string
+		Name string
+	}, 0, len(suppliers))
+	for _, s := range suppliers {
+		if s.ABN != dereg {
+			cleanSuppliers = append(cleanSuppliers, s)
+		}
+	}
+	if len(cleanSuppliers) == 0 {
+		return fmt.Errorf("no GST-registered suppliers available")
+	}
+
 	for i := 0; i < opts.Count; i++ {
 		id := fmt.Sprintf("inv-%03d", i+1)
-		sup := suppliers[rng.Intn(len(suppliers))]
+		// Clean invoices never draw the deregistered ABN. Only the seeded
+		// CHK-GST-ABN cases assign it, below.
+		sup := cleanSuppliers[rng.Intn(len(cleanSuppliers))]
 		clientID := clientIDs[i%len(clientIDs)]
-		exGST := decimal.NewFromFloat(float64(20+rng.Intn(2500)) + float64(rng.Intn(100))/100.0).Round(2)
-		gst := exGST.Div(decimal.NewFromInt(11)).Round(2)
+		dollars := 20 + rng.Intn(2500)
+		cents := rng.Intn(100)
+		exGST := decimal.NewFromInt(int64(dollars)).Add(decimal.NewFromInt(int64(cents)).Shift(-2))
+		// GST is 10% of the ex-GST amount, rounded half away from zero to the cent.
+		gst := exGST.Div(decimal.NewFromInt(10)).Round(2)
 		total := exGST.Add(gst)
 		day := 1 + rng.Intn(28)
 		month := 1 + rng.Intn(10)
@@ -209,6 +227,7 @@ func Generate(opts Options) error {
 				gt.LineAmountExGST = dupSource.LineAmountExGST
 				gt.GSTAmount = dupSource.GSTAmount
 				gt.TotalIncGST = dupSource.TotalIncGST
+				gt.ClientID = dupSource.ClientID
 				d, _ := time.Parse("2006-01-02", dupSource.IssueDate)
 				gt.IssueDate = d.AddDate(0, 0, 2).Format("2006-01-02")
 				gt.SeededErrors = []string{"CHK-DUP-PAYMENT"}
