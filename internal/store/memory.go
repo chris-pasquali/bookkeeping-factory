@@ -4,6 +4,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"sort"
 	"sync"
 	"time"
@@ -97,7 +98,7 @@ func (m *Memory) ListAccounts(clientID string) []domain.Account {
 	return out
 }
 
-func (m *Memory) UpsertItem(item domain.Item) {
+func (m *Memory) UpsertItem(item domain.Item) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if item.ID == "" {
@@ -107,6 +108,7 @@ func (m *Memory) UpsertItem(item domain.Item) {
 		item.CreatedAt = time.Now().UTC()
 	}
 	m.items[item.ID] = item
+	return nil
 }
 
 func (m *Memory) GetItem(id string) (domain.Item, bool) {
@@ -183,13 +185,14 @@ func (m *Memory) ProvenanceFor(itemID string) []domain.ProvenanceRecord {
 	return out
 }
 
-func (m *Memory) SaveApproval(a domain.ApprovalRecord) {
+func (m *Memory) SaveApproval(a domain.ApprovalRecord) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if a.ID == "" {
 		a.ID = ulid.Make().String()
 	}
 	m.approvals[a.ID] = a
+	return nil
 }
 
 func (m *Memory) ListApprovals(clientID string) []domain.ApprovalRecord {
@@ -248,7 +251,7 @@ func sameIDSet(a, b []string) bool {
 	return true
 }
 
-func (m *Memory) RecordTiming(itemID, clientID, reviewerID string, seconds float64) {
+func (m *Memory) RecordTiming(itemID, clientID, reviewerID string, seconds float64) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	m.timings = append(m.timings, Timing{
@@ -259,6 +262,41 @@ func (m *Memory) RecordTiming(itemID, clientID, reviewerID string, seconds float
 		it.ReviewSeconds = seconds
 		m.items[itemID] = it
 	}
+	return nil
+}
+
+func (m *Memory) ReplaceAccounts(clientID string, accounts []domain.Account) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if _, ok := m.clients[clientID]; !ok {
+		return errors.New("unknown client")
+	}
+	next := map[string]domain.Account{}
+	for _, a := range accounts {
+		next[a.Code] = a
+	}
+	m.accounts[clientID] = next
+	return nil
+}
+
+func (m *Memory) ActiveConsent(clientID string, at time.Time) (domain.ConsentRev, bool) {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	var found domain.ConsentRev
+	ok := false
+	for _, c := range m.consents {
+		if c.ClientID != clientID {
+			continue
+		}
+		if !c.ExpiresAt.IsZero() && !at.Before(c.ExpiresAt) {
+			continue
+		}
+		if !ok || c.SignedAt.After(found.SignedAt) {
+			found = c
+			ok = true
+		}
+	}
+	return found, ok
 }
 
 func (m *Memory) Timings() []Timing {

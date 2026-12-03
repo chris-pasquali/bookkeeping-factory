@@ -81,6 +81,14 @@ type Draft = {
 };
 
 const API = process.env.NEXT_PUBLIC_FACTORY_API_URL || "http://127.0.0.1:8080";
+const API_TOKEN = process.env.NEXT_PUBLIC_FACTORY_API_TOKEN || "";
+
+function apiHeaders(jsonBody: boolean): HeadersInit {
+  const headers: Record<string, string> = {};
+  if (jsonBody) headers["Content-Type"] = "application/json";
+  if (API_TOKEN) headers.Authorization = `Bearer ${API_TOKEN}`;
+  return headers;
+}
 
 const REASONS = [
   "wrong-account",
@@ -173,8 +181,8 @@ export default function ReviewPage() {
   const load = useCallback(async () => {
     try {
       const [itemRes, clientRes] = await Promise.all([
-        fetch(`${API}/api/items`),
-        fetch(`${API}/api/clients`),
+        fetch(`${API}/api/items`, { headers: apiHeaders(false) }),
+        fetch(`${API}/api/clients`, { headers: apiHeaders(false) }),
       ]);
       if (!itemRes.ok) throw new Error(`API ${itemRes.status}`);
       const data = (await itemRes.json()) as Item[];
@@ -229,11 +237,11 @@ export default function ReviewPage() {
     setEditing(false);
     const itemID = current.id;
     const clientID = current.client_id;
-    void fetch(`${API}/api/provenance?item_id=${encodeURIComponent(itemID)}`)
+    void fetch(`${API}/api/provenance?item_id=${encodeURIComponent(itemID)}`, { headers: apiHeaders(false) })
       .then((res) => (res.ok ? res.json() : []))
       .then((rows: Provenance[]) => setProvenance(rows))
       .catch(() => setProvenance([]));
-    void fetch(`${API}/api/accounts?client_id=${encodeURIComponent(clientID)}`)
+    void fetch(`${API}/api/accounts?client_id=${encodeURIComponent(clientID)}`, { headers: apiHeaders(false) })
       .then((res) => (res.ok ? res.json() : []))
       .then((rows: Account[]) => setAccounts(rows))
       .catch(() => setAccounts([]));
@@ -257,7 +265,7 @@ export default function ReviewPage() {
     const seconds = (Date.now() - openedAt.current) / 1000;
     await fetch(`${API}/api/items/${item.id}/timing`, {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
+      headers: apiHeaders(true),
       body: JSON.stringify({ seconds, reviewer_id: reviewer }),
     });
   }, [reviewer]);
@@ -267,7 +275,7 @@ export default function ReviewPage() {
     if (current) await recordTiming(current);
     const res = await fetch(`${API}/api/approve`, {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
+      headers: apiHeaders(true),
       body: JSON.stringify({
         client_id: selectedClient,
         item_ids: selectedIds,
@@ -327,7 +335,7 @@ export default function ReviewPage() {
     if (!current) return;
     const res = await fetch(`${API}/api/items/${current.id}`, {
       method: "PATCH",
-      headers: { "Content-Type": "application/json" },
+      headers: apiHeaders(true),
       body: JSON.stringify({ ...draft, reason, reviewer_id: reviewer }),
     });
     if (!res.ok) {
@@ -345,7 +353,7 @@ export default function ReviewPage() {
     if (current) await recordTiming(current);
     const res = await fetch(`${API}/api/items/${current.id}/decision`, {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
+      headers: apiHeaders(true),
       body: JSON.stringify({
         decision: kind,
         reason,

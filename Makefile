@@ -15,7 +15,9 @@ down:
 
 migrate:
 	@command -v psql >/dev/null 2>&1 || { echo "psql required for migrate"; exit 1; }
-	psql "$(DATABASE_URL)" -f migrations/001_init.sql
+	@set -a; [ -f .env ] && . ./.env; set +a; \
+	url="$${DATABASE_URL:-$(DATABASE_URL)}"; \
+	for f in migrations/*.sql; do echo "migrate $$f"; psql "$$url" -v ON_ERROR_STOP=1 -f "$$f" || exit 1; done
 
 generate:
 	go run ./cmd/generate-fixtures
@@ -28,14 +30,14 @@ scorecard:
 	go run ./cmd/scorecard -fixtures fixtures/invoices
 
 run-api:
-	go run ./cmd/factory serve
+	@set -a; [ -f .env ] && . ./.env; set +a; go run ./cmd/factory serve
 
 # Generate the synthetic corpus and serve the API with that queue loaded.
 demo: generate
-	go run ./cmd/factory serve -seed-fixtures fixtures/invoices
+	@set -a; [ -f .env ] && . ./.env; set +a; go run ./cmd/factory serve -seed-fixtures fixtures/invoices
 
 run-console:
-	cd apps/console && npm run dev
+	@set -a; [ -f .env ] && . ./.env; set +a; cd apps/console && npm run dev
 
 lint:
 	go vet ./...

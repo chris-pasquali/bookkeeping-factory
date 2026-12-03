@@ -1,6 +1,8 @@
 package main
 
 import (
+	"context"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"flag"
@@ -9,12 +11,15 @@ import (
 	"net/http"
 	"os"
 	"strings"
+	"time"
 
 	"github.com/chris-pasquali/bookkeeping-factory/internal/checks"
 	abnconn "github.com/chris-pasquali/bookkeeping-factory/internal/connectors/abn"
 	"github.com/chris-pasquali/bookkeeping-factory/internal/connectors/xero"
+	"github.com/chris-pasquali/bookkeeping-factory/internal/disclosure"
 	"github.com/chris-pasquali/bookkeeping-factory/internal/extract"
 	"github.com/chris-pasquali/bookkeeping-factory/internal/gateway"
+	"github.com/chris-pasquali/bookkeeping-factory/internal/intake"
 	"github.com/chris-pasquali/bookkeeping-factory/internal/pipeline"
 	"github.com/chris-pasquali/bookkeeping-factory/internal/store"
 	"github.com/chris-pasquali/bookkeeping-factory/internal/tfn"
@@ -23,8 +28,9 @@ import (
 const defaultClientID = "01JBKFAC000000000000000101"
 
 func main() {
+	loadDotEnv(".env")
 	if len(os.Args) < 2 {
-		fmt.Fprintf(os.Stderr, "usage: factory <serve|load>\n")
+		fmt.Fprintf(os.Stderr, "usage: factory <serve|load|disclose>\n")
 		os.Exit(2)
 	}
 	switch os.Args[1] {
@@ -32,6 +38,8 @@ func main() {
 		serve(os.Args[2:])
 	case "load":
 		load(os.Args[2:])
+	case "disclose":
+		disclose(os.Args[2:])
 	default:
 		fmt.Fprintf(os.Stderr, "unknown command %s\n", os.Args[1])
 		os.Exit(2)
@@ -39,30 +47,116 @@ func main() {
 }
 
 type server struct {
-	store store.Store
-	ap    *pipeline.AP
-	vault *tfn.Vault
+	store      store.Store
+	ap         *pipeline.AP
+	vault      *tfn.Vault
+	apiToken   string
+	reviewerID string
+	inboxDir   string
+	ocr        intake.OCR
 }
 
-func newServer() *server {
-	mem := store.NewMemory()
+type storeConsent struct{ s store.Store }
+
+func (c storeConsent) ConsentedProviders(clientID string) ([]string, bool) {
+	rev, ok := c.s.ActiveConsent(clientID, time.Now().UTC())
+	if !ok {
+		return nil, false
+	}
+	return append([]string{}, rev.Providers...), true
+}
+
+func newServer() (*server, error) {
+	var st store.Store
 	vault := tfn.NewVault(envOr("TFN_VAULT_KEY", "dev-only-change-me-32bytes!!!!!!"))
+	if os.Getenv("FACTORY_STORE") == "postgres" {
+		url := os.Getenv("DATABASE_URL")
+		if url == "" {
+			return nil, fmt.Errorf("FACTORY_STORE=postgres requires DATABASE_URL")
+		}
+		pg, err := store.OpenPostgres(context.Background(), url, envOr("MIGRATIONS_DIR", "migrations"))
+		if err != nil {
+			return nil, err
+		}
+		cts, err := pg.LoadCiphertexts(context.Background())
+		if err != nil {
+			pg.Close()
+			return nil, err
+		}
+		for token, ct := range cts {
+			vault.Import(token, ct)
+		}
+		vault.SetAccessSink(pg)
+		st = pg
+	} else {
+		st = store.NewMemory()
+	}
 	mirrorPath := envOr("ABN_MIRROR_PATH", "fixtures/abn-mirror/mirror.json")
 	mirror, err := abnconn.LoadMirror(mirrorPath)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "warning: ABN mirror load failed (%v); using empty mirror\n", err)
 		mirror = abnconn.NewMirror(nil)
 	}
-	gw := gateway.New(gateway.StaticCompleter{Text: `{"supplier_name":"stub"}`}, nil)
-	ap := &pipeline.AP{
-		Store:     mem,
-		Extractor: extract.FromEnv(gw),
-		Checks:    checks.NewEngine(),
-		ABN:       &abnconn.LiveClient{GUID: os.Getenv("ABN_LOOKUP_GUID"), Fallback: mirror},
-		Xero:      xero.FromEnv(),
-		Vault:     vault,
+	xeroConn, err := xero.FromEnv()
+	if err != nil {
+		return nil, err
 	}
-	return &server{store: mem, ap: ap, vault: vault}
+	gw := gateway.New(localCompleter(), cloudCompleter())
+	gw.Consents = storeConsent{st}
+	var ocr intake.OCR = intake.Disabled{}
+	if u := strings.TrimSpace(os.Getenv("OCR_HTTP_URL")); u != "" {
+		ocr = intake.HTTP{URL: u, Client: http.DefaultClient}
+	}
+	ap := &pipeline.AP{
+		Store:       st,
+		Extractor:   extract.FromEnv(gw),
+		Checks:      checks.NewEngine(),
+		ABN:         &abnconn.LiveClient{GUID: os.Getenv("ABN_LOOKUP_GUID"), BaseURL: os.Getenv("ABN_LOOKUP_BASE_URL"), Fallback: mirror, HTTP: http.DefaultClient},
+		Xero:        xeroConn,
+		Vault:       vault,
+		ReviewerTPB: os.Getenv("FACTORY_REVIEWER_TPB"),
+	}
+	if live, ok := xeroConn.(*xero.Live); ok && live.Authorised() {
+		accounts, err := live.SyncAccounts(context.Background())
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "warning: account sync failed (%v)\n", err)
+		} else {
+			for _, c := range st.ListClients() {
+				if err := st.ReplaceAccounts(c.ID, accounts); err != nil {
+					fmt.Fprintf(os.Stderr, "warning: chart for %s: %v\n", c.ID, err)
+				}
+			}
+		}
+	}
+	return &server{
+		store:      st,
+		ap:         ap,
+		vault:      vault,
+		apiToken:   os.Getenv("FACTORY_API_TOKEN"),
+		reviewerID: envOr("FACTORY_REVIEWER_ID", "operator"),
+		inboxDir:   envOr("FACTORY_INBOX_DIR", "data/inbox"),
+		ocr:        ocr,
+	}, nil
+}
+
+func localCompleter() gateway.Completer {
+	if c := completerFromEnv("LOCAL_LLM_BASE_URL", "LOCAL_LLM_API_KEY"); c != nil {
+		return c
+	}
+	return gateway.StaticCompleter{Text: `{"supplier_name":"stub"}`}
+}
+
+func cloudCompleter() gateway.Completer {
+	return completerFromEnv("AU_CLOUD_LLM_BASE_URL", "AU_CLOUD_LLM_API_KEY")
+}
+
+func completerFromEnv(baseKey, keyKey string) gateway.Completer {
+	base := strings.TrimSpace(os.Getenv(baseKey))
+	key := strings.TrimSpace(os.Getenv(keyKey))
+	if base == "" || key == "" {
+		return nil
+	}
+	return gateway.HTTPCompleter{BaseURL: base, APIKey: key, HTTP: http.DefaultClient}
 }
 
 func serve(args []string) {
@@ -71,7 +165,11 @@ func serve(args []string) {
 	seed := fs.String("seed-fixtures", "", "directory of .txt/.pdf invoices to ingest at startup")
 	_ = fs.Parse(args)
 
-	s := newServer()
+	s, err := newServer()
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "serve: %v\n", err)
+		os.Exit(1)
+	}
 	if *seed != "" {
 		n, skipped, err := s.seedFixtures(*seed)
 		if err != nil {
@@ -102,7 +200,7 @@ func (s *server) handler() http.Handler {
 	mux.HandleFunc("/api/approvals", s.handleApprovals)
 	mux.HandleFunc("/api/provenance", s.handleProvenance)
 	mux.HandleFunc("/api/staged", s.handleStaged)
-	return withCORS(mux)
+	return withCORS(withAuth(s.apiToken, mux))
 }
 
 func load(args []string) {
@@ -125,12 +223,24 @@ func load(args []string) {
 			failed++
 			continue
 		}
-		payload, _ := json.Marshal(map[string]any{
-			"client_id": plan.ClientID,
-			"path":      plan.Path,
-			"text":      string(b),
-		})
-		resp, err := http.Post(*api+"/api/ingest", "application/json", strings.NewReader(string(payload)))
+		fields := map[string]any{"client_id": plan.ClientID, "path": plan.Path}
+		if intake.NeedsOCR(b) {
+			fields["content_base64"] = base64.StdEncoding.EncodeToString(b)
+		} else {
+			fields["text"] = string(b)
+		}
+		payload, _ := json.Marshal(fields)
+		req, err := http.NewRequest(http.MethodPost, *api+"/api/ingest", strings.NewReader(string(payload)))
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "ingest %s: %v\n", plan.Path, err)
+			failed++
+			continue
+		}
+		req.Header.Set("Content-Type", "application/json")
+		if token := os.Getenv("FACTORY_API_TOKEN"); token != "" {
+			req.Header.Set("Authorization", "Bearer "+token)
+		}
+		resp, err := http.DefaultClient.Do(req)
 		if err != nil {
 			fmt.Fprintf(os.Stderr, "ingest %s: %v\n", plan.Path, err)
 			failed++
@@ -166,16 +276,73 @@ func writeErr(w http.ResponseWriter, err error) {
 }
 
 func withCORS(next http.Handler) http.Handler {
+	allowed := map[string]bool{
+		"http://127.0.0.1:3000": true,
+		"http://localhost:3000": true,
+	}
+	if extra := os.Getenv("CONSOLE_ORIGIN"); extra != "" {
+		for _, origin := range strings.Fields(extra) {
+			if origin != "*" {
+				allowed[origin] = true
+			}
+		}
+	}
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Access-Control-Allow-Origin", "*")
-		w.Header().Set("Access-Control-Allow-Headers", "Content-Type")
-		w.Header().Set("Access-Control-Allow-Methods", "GET,POST,PATCH,OPTIONS")
+		origin := r.Header.Get("Origin")
+		if allowed[origin] {
+			w.Header().Set("Access-Control-Allow-Origin", origin)
+			w.Header().Set("Vary", "Origin")
+		}
+		w.Header().Set("Access-Control-Allow-Headers", "Content-Type, Authorization")
+		w.Header().Set("Access-Control-Allow-Methods", "GET, POST, PATCH, OPTIONS")
 		if r.Method == http.MethodOptions {
-			w.WriteHeader(204)
+			w.WriteHeader(http.StatusNoContent)
 			return
 		}
 		next.ServeHTTP(w, r)
 	})
+}
+
+func withAuth(token string, next http.Handler) http.Handler {
+	if token == "" {
+		return next
+	}
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/healthz" || r.Method == http.MethodOptions {
+			next.ServeHTTP(w, r)
+			return
+		}
+		if r.Header.Get("Authorization") != "Bearer "+token {
+			http.Error(w, "unauthorised", http.StatusUnauthorized)
+			return
+		}
+		next.ServeHTTP(w, r)
+	})
+}
+
+func (s *server) reviewer(given string) string {
+	if s.apiToken != "" {
+		return s.reviewerID
+	}
+	if strings.TrimSpace(given) != "" {
+		return given
+	}
+	return "operator"
+}
+
+func disclose(args []string) {
+	fs := flag.NewFlagSet("disclose", flag.ExitOnError)
+	out := fs.String("o", "docs/app-1.7-disclosure.md", "where to write the disclosure")
+	_ = fs.Parse(args)
+	body := disclosure.Markdown(disclosure.Config{
+		AgentName: os.Getenv("REGISTERED_AGENT_NAME"),
+		AgentTPB:  os.Getenv("REGISTERED_AGENT_TPB"),
+	})
+	if err := os.WriteFile(*out, []byte(body), 0o644); err != nil {
+		fmt.Fprintf(os.Stderr, "disclose: %v\n", err)
+		os.Exit(1)
+	}
+	fmt.Printf("wrote %s\n", *out)
 }
 
 func envOr(k, def string) string {

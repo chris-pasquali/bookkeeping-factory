@@ -3,6 +3,7 @@ package xero
 import (
 	"context"
 	"fmt"
+	"net/http"
 	"os"
 	"strings"
 	"sync"
@@ -67,6 +68,7 @@ type Connector interface {
 	ReadOrg(ctx context.Context) (Org, error)
 	AttachPDF(ctx context.Context, staged domain.StagedRef, pdfPath string) error
 	StageDraftBill(ctx context.Context, draft domain.BillDraft, approval domain.ApprovalRecord) (domain.StagedRef, error)
+	SyncAccounts(ctx context.Context) ([]domain.Account, error)
 }
 
 // Fake is an in-memory Xero stand-in for local / CI runs.
@@ -141,6 +143,10 @@ func (f *Fake) AttachPDF(ctx context.Context, staged domain.StagedRef, pdfPath s
 	return nil
 }
 
+func (f *Fake) SyncAccounts(ctx context.Context) ([]domain.Account, error) {
+	return nil, nil
+}
+
 func (f *Fake) Bills() map[string]domain.BillDraft {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -151,48 +157,82 @@ func (f *Fake) Bills() map[string]domain.BillDraft {
 	return out
 }
 
-// Live is a placeholder that activates when Xero credentials are present.
-// It still only exposes the same Connector methods (no Tier A).
+// Live talks to Xero for read and draft-bill writes. Tier A methods are not on Connector.
 type Live struct {
-	ClientID     string
-	ClientSecret string
-	TenantID     string
-	Scopes       []string
-	fallback     *Fake
+	ClientID      string
+	ClientSecret  string
+	TenantID      string
+	RedirectURL   string
+	Scopes        []string
+	AccessToken   string
+	RefreshToken  string
+	APIBase       string
+	IdentityBase  string
+	AuthorizeBase string
+	HTTP          *http.Client
+
+	mu sync.Mutex
 }
 
-func FromEnv() Connector {
+// ValidateScopes rejects anything outside the Tier B/C allow list.
+func ValidateScopes(scopes []string) error {
+	allowed := map[string]bool{}
+	for _, s := range AllowedScopes {
+		allowed[s] = true
+	}
+	if len(scopes) == 0 {
+		return fmt.Errorf("xero: no scopes requested")
+	}
+	for _, s := range scopes {
+		low := strings.ToLower(s)
+		if strings.Contains(low, "bankfeeds") || strings.Contains(low, "lodge") || strings.Contains(low, "paymentservices") {
+			return fmt.Errorf("xero: forbidden scope %q", s)
+		}
+		for _, bad := range ForbiddenScopes {
+			if strings.Contains(low, strings.ToLower(bad)) && !strings.Contains(low, "read") {
+				return fmt.Errorf("xero: forbidden scope %q", s)
+			}
+		}
+		if !allowed[s] {
+			return fmt.Errorf("xero: scope %q is not in the allow list", s)
+		}
+	}
+	return nil
+}
+
+func FromEnv() (Connector, error) {
 	id := os.Getenv("XERO_CLIENT_ID")
 	secret := os.Getenv("XERO_CLIENT_SECRET")
 	if id == "" || secret == "" {
-		return NewFake()
+		return NewFake(), nil
 	}
-	scopes := AllowedScopes
+	scopes := append([]string{}, AllowedScopes...)
 	if s := os.Getenv("XERO_SCOPES"); s != "" {
 		scopes = strings.Fields(s)
+	}
+	if err := ValidateScopes(scopes); err != nil {
+		return nil, err
 	}
 	return &Live{
 		ClientID:     id,
 		ClientSecret: secret,
 		TenantID:     os.Getenv("XERO_TENANT_ID"),
+		RedirectURL:  os.Getenv("XERO_REDIRECT_URL"),
 		Scopes:       scopes,
-		fallback:     NewFake(),
-	}
+		AccessToken:  os.Getenv("XERO_ACCESS_TOKEN"),
+		RefreshToken: os.Getenv("XERO_REFRESH_TOKEN"),
+		HTTP:         http.DefaultClient,
+	}, nil
 }
 
-func (l *Live) ID() string                 { return "xero" }
-func (l *Live) Capabilities() Capabilities { return l.fallback.Capabilities() }
-func (l *Live) RequestedScopes() []string  { return append([]string{}, l.Scopes...) }
+func (l *Live) ID() string { return "xero" }
 
-func (l *Live) ReadOrg(ctx context.Context) (Org, error) {
-	// Real OAuth deferred until credentials + sandbox org are available.
-	return l.fallback.ReadOrg(ctx)
-}
+func (l *Live) Capabilities() Capabilities { return NewFake().Capabilities() }
 
-func (l *Live) StageDraftBill(ctx context.Context, draft domain.BillDraft, approval domain.ApprovalRecord) (domain.StagedRef, error) {
-	return l.fallback.StageDraftBill(ctx, draft, approval)
-}
+func (l *Live) RequestedScopes() []string { return append([]string{}, l.Scopes...) }
 
-func (l *Live) AttachPDF(ctx context.Context, staged domain.StagedRef, pdfPath string) error {
-	return l.fallback.AttachPDF(ctx, staged, pdfPath)
+func (l *Live) Authorised() bool {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.AccessToken != ""
 }

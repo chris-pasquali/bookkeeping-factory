@@ -111,9 +111,9 @@ func parseSimpleText(text string) (domain.ExtractedInvoice, error) {
 
 // LLMExtractor calls the gateway with a constrained JSON schema prompt.
 type LLMExtractor struct {
-	Gateway *gateway.Gateway
-	Model   string
-	ProviderID string
+	Gateway      *gateway.Gateway
+	Model        string
+	ProviderID   string
 	Jurisdiction string
 }
 
@@ -147,14 +147,24 @@ Return JSON only.`
 }
 
 // FromEnv selects mock (default) or llm extractor.
+// An AU-cloud provider is used only when that region's key and base URL are set.
+// Otherwise an llm backend stays on the local provider.
 func FromEnv(g *gateway.Gateway) Extractor {
 	switch strings.ToLower(os.Getenv("EXTRACTOR_BACKEND")) {
 	case "llm":
+		if os.Getenv("AU_CLOUD_LLM_API_KEY") != "" && os.Getenv("AU_CLOUD_LLM_BASE_URL") != "" {
+			return LLMExtractor{
+				Gateway:      g,
+				Model:        firstEnv("AU_CLOUD_LLM_MODEL", "LOCAL_LLM_MODEL", "extract-model"),
+				ProviderID:   "au-cloud",
+				Jurisdiction: "au",
+			}
+		}
 		return LLMExtractor{
 			Gateway:      g,
-			Model:        firstEnv("AU_CLOUD_LLM_MODEL", "LOCAL_LLM_MODEL", "extract-model"),
-			ProviderID:   "au-cloud",
-			Jurisdiction: "au",
+			Model:        firstEnv("LOCAL_LLM_MODEL", "extract-model"),
+			ProviderID:   "local-ollama",
+			Jurisdiction: "local",
 		}
 	default:
 		return MockExtractor{}

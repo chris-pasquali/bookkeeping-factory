@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"sort"
 	"strings"
 	"time"
 
@@ -66,18 +67,20 @@ type ReviewDecision struct {
 
 // AP processes documents → tokenise → extract → checks → review queue.
 type AP struct {
-	Store     store.Store
-	Extractor extract.Extractor
-	Checks    *checks.Engine
-	ABN       checks.ABNLookup
-	Xero      xero.Connector
-	Vault     *tfn.Vault
+	Store       store.Store
+	Extractor   extract.Extractor
+	Checks      *checks.Engine
+	ABN         checks.ABNLookup
+	Xero        xero.Connector
+	Vault       *tfn.Vault
+	ReviewerTPB string
 }
 
 func (p *AP) IngestDocument(ctx context.Context, clientID, caseID string, doc extract.Document) (domain.Item, error) {
 	if _, ok := p.Store.Client(clientID); !ok {
 		return domain.Item{}, statusErr(400, "unknown client_id")
 	}
+	sourceSum := sha256.Sum256([]byte(doc.Text))
 	tok, err := tfn.Tokenise(doc.Text, p.Vault)
 	if err != nil {
 		return domain.Item{}, err
@@ -107,7 +110,9 @@ func (p *AP) IngestDocument(ctx context.Context, clientID, caseID string, doc ex
 	} else {
 		item.Status = "pending_review"
 	}
-	p.Store.UpsertItem(item)
+	if err := p.Store.UpsertItem(item); err != nil {
+		return domain.Item{}, err
+	}
 
 	if _, err := p.Store.AppendProvenance(item.ID, clientID, map[string]any{
 		"event":         "ingest_extract_checks",
@@ -116,6 +121,7 @@ func (p *AP) IngestDocument(ctx context.Context, clientID, caseID string, doc ex
 		"check_results": item.CheckResults,
 		"extraction":    inv,
 		"source_ref":    doc.Path,
+		"source_sha256": hex.EncodeToString(sourceSum[:]),
 		"status":        item.Status,
 	}); err != nil {
 		return domain.Item{}, err
@@ -172,7 +178,9 @@ func (p *AP) BatchApprove(ctx context.Context, clientID, approverID string, item
 		items[i].CheckResults = results
 		if checks.AnyBlocking(results) {
 			items[i].Status = "blocked"
-			p.Store.UpsertItem(items[i])
+			if err := p.Store.UpsertItem(items[i]); err != nil {
+				return domain.ApprovalRecord{}, err
+			}
 			if _, err := p.Store.AppendProvenance(items[i].ID, clientID, map[string]any{
 				"event":         "approve_rejected",
 				"reason":        "blocked",
@@ -182,10 +190,12 @@ func (p *AP) BatchApprove(ctx context.Context, clientID, approverID string, item
 			}
 			return domain.ApprovalRecord{}, statusErr(400, fmt.Sprintf("item %s is blocked and cannot be approved: %s", items[i].ID, blockReason(items[i])))
 		}
-		p.Store.UpsertItem(items[i])
+		if err := p.Store.UpsertItem(items[i]); err != nil {
+			return domain.ApprovalRecord{}, err
+		}
 	}
 
-	sum, err := hashItemIDs(itemIDs)
+	sum, err := renderedPayloadHash(items)
 	if err != nil {
 		return domain.ApprovalRecord{}, err
 	}
@@ -199,13 +209,16 @@ func (p *AP) BatchApprove(ctx context.Context, clientID, approverID string, item
 		ItemIDs:               append([]string{}, itemIDs...),
 		ApproverID:            approverID,
 		ApproverRole:          "bookkeeper",
+		TPBRegistration:       p.ReviewerTPB,
 		Decision:              "approve",
 		Note:                  note,
 		RenderedPayloadSHA256: sum,
 		Attested:              true,
 		ApprovedAt:            time.Now().UTC(),
 	}
-	p.Store.SaveApproval(approval)
+	if err := p.Store.SaveApproval(approval); err != nil {
+		return domain.ApprovalRecord{}, err
+	}
 	return p.stageAll(ctx, approval, items)
 }
 
@@ -232,7 +245,9 @@ func (p *AP) Recode(ctx context.Context, itemID string, edit FieldEdit) (domain.
 		it.Status = "pending_review"
 	}
 	it.DecisionReason = strings.TrimSpace(edit.Reason)
-	p.Store.UpsertItem(it)
+	if err := p.Store.UpsertItem(it); err != nil {
+		return domain.Item{}, err
+	}
 	if _, err := p.Store.AppendProvenance(it.ID, it.ClientID, map[string]any{
 		"event":         "recode",
 		"reason":        it.DecisionReason,
@@ -274,7 +289,7 @@ func (p *AP) Decide(ctx context.Context, itemID string, decision ReviewDecision)
 	if reviewer == "" {
 		reviewer = "operator"
 	}
-	sum, err := hashItemIDs([]string{it.ID})
+	sum, err := renderedPayloadHash([]domain.Item{it})
 	if err != nil {
 		return domain.Item{}, err
 	}
@@ -288,14 +303,19 @@ func (p *AP) Decide(ctx context.Context, itemID string, decision ReviewDecision)
 		ItemIDs:               []string{it.ID},
 		ApproverID:            reviewer,
 		ApproverRole:          "bookkeeper",
+		TPBRegistration:       p.ReviewerTPB,
 		Decision:              decision.Kind,
 		Note:                  it.DecisionNote,
 		RenderedPayloadSHA256: sum,
 		Attested:              true,
 		ApprovedAt:            time.Now().UTC(),
 	}
-	p.Store.SaveApproval(approval)
-	p.Store.UpsertItem(it)
+	if err := p.Store.SaveApproval(approval); err != nil {
+		return domain.Item{}, err
+	}
+	if err := p.Store.UpsertItem(it); err != nil {
+		return domain.Item{}, err
+	}
 	if _, err := p.Store.AppendProvenance(it.ID, it.ClientID, map[string]any{
 		"event":       "review_decision",
 		"decision":    decision.Kind,
@@ -371,7 +391,9 @@ func (p *AP) stageAll(ctx context.Context, approval domain.ApprovalRecord, items
 		cur.Status = "staged"
 		cur.StagedLedgerID = ref.LedgerID
 		cur.StagedBill = &bill
-		p.Store.UpsertItem(cur)
+		if err := p.Store.UpsertItem(cur); err != nil {
+			return approval, err
+		}
 		if cur.SourceRef != "" {
 			if err := p.Xero.AttachPDF(ctx, ref, cur.SourceRef); err != nil {
 				_, _ = p.Store.AppendProvenance(cur.ID, cur.ClientID, map[string]any{
@@ -474,8 +496,29 @@ func setDec(dst *decimal.Decimal, raw *string) error {
 	return nil
 }
 
-func hashItemIDs(ids []string) (string, error) {
-	payload, err := json.Marshal(ids)
+func renderedPayloadHash(items []domain.Item) (string, error) {
+	type rendered struct {
+		ID           string                  `json:"id"`
+		ClientID     string                  `json:"client_id"`
+		Status       string                  `json:"status"`
+		SourceRef    string                  `json:"source_ref"`
+		Extraction   domain.ExtractedInvoice `json:"extraction"`
+		CheckResults []domain.CheckResult    `json:"check_results"`
+	}
+	cp := append([]domain.Item(nil), items...)
+	sort.Slice(cp, func(i, j int) bool { return cp[i].ID < cp[j].ID })
+	views := make([]rendered, len(cp))
+	for i, it := range cp {
+		views[i] = rendered{
+			ID:           it.ID,
+			ClientID:     it.ClientID,
+			Status:       it.Status,
+			SourceRef:    it.SourceRef,
+			Extraction:   it.Extraction,
+			CheckResults: it.CheckResults,
+		}
+	}
+	payload, err := json.Marshal(views)
 	if err != nil {
 		return "", err
 	}
@@ -529,6 +572,5 @@ func (p *AP) SimulateReviewTiming(itemID, reviewerID string, seconds float64) er
 	if !ok {
 		return fmt.Errorf("item not found")
 	}
-	p.Store.RecordTiming(itemID, it.ClientID, reviewerID, seconds)
-	return nil
+	return p.Store.RecordTiming(itemID, it.ClientID, reviewerID, seconds)
 }

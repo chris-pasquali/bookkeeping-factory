@@ -30,13 +30,13 @@ const (
 
 // Request is a model call before it hits any provider.
 type Request struct {
-	ClientID       string
-	ProviderID     string
-	Jurisdiction   string // e.g. "au", "local"
-	Classification Classification
+	ClientID           string
+	ProviderID         string
+	Jurisdiction       string // e.g. "au", "local"
+	Classification     Classification
 	ConsentedProviders []string
-	Messages       []string
-	Model          string
+	Messages           []string
+	Model              string
 }
 
 // Response from a successful model call.
@@ -51,11 +51,18 @@ type Completer interface {
 	Complete(ctx context.Context, model string, messages []string) (string, error)
 }
 
+// ConsentSource is the client's current, unexpired provider list.
+// ok is false when no consent is on file or the latest one has expired.
+type ConsentSource interface {
+	ConsentedProviders(clientID string) (providers []string, ok bool)
+}
+
 // Gateway wraps all model calls with TFN fail, residency and consent checks.
 type Gateway struct {
-	Local  Completer
-	Cloud  Completer
-	Vault  *tfn.Vault // optional; used only for diagnostics
+	Local    Completer
+	Cloud    Completer
+	Vault    *tfn.Vault // optional; used only for diagnostics
+	Consents ConsentSource
 }
 
 func New(local, cloud Completer) *Gateway {
@@ -78,17 +85,8 @@ func (g *Gateway) Complete(ctx context.Context, req Request) (Response, error) {
 			return Response{}, ErrResidency
 		}
 	}
-	if len(req.ConsentedProviders) > 0 {
-		ok := false
-		for _, p := range req.ConsentedProviders {
-			if p == req.ProviderID {
-				ok = true
-				break
-			}
-		}
-		if !ok {
-			return Response{}, ErrConsent
-		}
+	if err := g.allowProvider(req); err != nil {
+		return Response{}, err
 	}
 
 	var c Completer
@@ -113,6 +111,37 @@ func (g *Gateway) Complete(ctx context.Context, req Request) (Response, error) {
 		return Response{}, fmt.Errorf("%w: model response contained TFN", ErrTFNInPayload)
 	}
 	return Response{Text: text, Provider: req.ProviderID, Model: req.Model}, nil
+}
+
+func (g *Gateway) allowProvider(req Request) error {
+	j := strings.ToLower(req.Jurisdiction)
+	local := j == "local" || j == "self-hosted"
+	if local {
+		if len(req.ConsentedProviders) > 0 && !containsProvider(req.ConsentedProviders, req.ProviderID) {
+			return ErrConsent
+		}
+		return nil
+	}
+	if g.Consents != nil {
+		looked, ok := g.Consents.ConsentedProviders(req.ClientID)
+		if !ok || !containsProvider(looked, req.ProviderID) {
+			return ErrConsent
+		}
+		return nil
+	}
+	if !containsProvider(req.ConsentedProviders, req.ProviderID) {
+		return ErrConsent
+	}
+	return nil
+}
+
+func containsProvider(list []string, id string) bool {
+	for _, p := range list {
+		if p == id {
+			return true
+		}
+	}
+	return false
 }
 
 // StaticCompleter returns fixed text (tests / offline).
