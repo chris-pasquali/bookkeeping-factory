@@ -22,22 +22,24 @@ Phase 0 spike + Phase 1 skeleton (Xero-first `ap_extraction` / `gst_review` / `b
 | Orchestration | Interface only in this PR (Temporal next) |
 | Inference | Mock extractor by default; env-pluggable LLM (small local, heavy AU cloud) |
 
-## Quick start (synthetic data)
+## Quick start (synthetic demo)
+
+No Docker and no credentials. The API keeps the queue in memory.
 
 ```bash
 cp .env.example .env
 make deps
-make up          # Postgres (+ MinIO)
-make migrate
-make generate    # ~100 AU synthetic invoices + ground truth
-make test
-make scorecard   # field accuracy, seeded-error catch rate, review timing, TFN scan
-make demo        # generate, then serve the API with those invoices loaded (:8080)
-make run-api     # Go API on :8080 (empty queue until you load or use make demo)
-make run-console # Operator Console on :3000
+make demo          # terminal 1 — sample firm on :8080
+make run-console   # terminal 2 — review console on :3000
 ```
 
+Open http://localhost:3000. The sample is three Australian clients (a Sydney consultancy, a Melbourne cafe group, a Brisbane law firm) and 20 November 2026 supplier bills: clean tax invoices, a GST-free food bill, a BAS-excluded stamp duty bill, and one example of each check failure.
+
+`make up` and `make migrate` need a local Docker engine and are not used by this demo. `make test`, `make scorecard`, and `make lint` do not need Docker.
+
 `make scorecard` measures the corpus in its own process. It does not fill a running API. Use `make demo`, or `go run ./cmd/factory load -dir fixtures/invoices` against an API that is already up. `factory load` reads `.txt` and `.pdf` only and takes each invoice's `client_id` from `ground-truth.json`.
+
+Restarting `make demo` reloads the sample invoices and drops decisions made in the console. The scorecard's median review time is a simulated baseline, not the console stopwatch.
 
 ## Where Chris puts real data later
 

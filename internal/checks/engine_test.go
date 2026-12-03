@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"testing"
 	"time"
 
@@ -211,6 +212,24 @@ func TestRunAllTextbookTaxInvoice(t *testing.T) {
 	results := NewEngine().RunAll(baseCtx(inv))
 	if AnyBlocking(results) {
 		t.Fatalf("textbook invoice blocked: %+v", results)
+	}
+}
+
+func TestGSTABNReportsWhenRegistrationEnded(t *testing.T) {
+	end := time.Date(2024, 6, 30, 0, 0, 0, 0, time.UTC)
+	inv := textbookInvoice("220.00", "22.00", "242.00", "GST")
+	inv.SupplierABN = "94 003 322 122"
+	inv.IssueDate = "2026-11-09"
+	ctx := baseCtx(inv)
+	ctx.ABN = memABN{
+		"94003322122": {
+			ABN: "94003322122", EntityName: "Lane Cove Catering Pty Ltd", Active: true,
+			GSTRegistered: false, GSTEffectiveTo: &end,
+		},
+	}
+	got := CheckGSTABN(ctx)
+	if got.Verdict != domain.VerdictFail || !strings.Contains(got.Detail, "30 June 2024") {
+		t.Fatalf("got %+v", got)
 	}
 }
 

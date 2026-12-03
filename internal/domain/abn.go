@@ -23,7 +23,7 @@ func NormaliseABN(abn string) string {
 // ValidABN reports whether abn passes the ABR checksum.
 func ValidABN(abn string) bool {
 	digits := NormaliseABN(abn)
-	if len(digits) != 11 {
+	if len(digits) != 11 || digits[0] == '0' {
 		return false
 	}
 	nums := make([]int, 11)

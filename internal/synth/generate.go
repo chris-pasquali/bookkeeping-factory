@@ -3,280 +3,384 @@ package synth
 import (
 	"encoding/json"
 	"fmt"
-	"math/rand"
 	"os"
 	"path/filepath"
+	"strings"
 	"time"
 
 	"github.com/chris-pasquali/bookkeeping-factory/internal/domain"
 	"github.com/shopspring/decimal"
 )
 
-// Valid supplier pool — generated/verified at init.
-var suppliers []struct {
-	ABN  string
-	Name string
-}
+// Demo client ids match the in-memory store seed in internal/store.
+const (
+	clientHarbour = "01JBKFAC000000000000000101"
+	clientRedgum  = "01JBKFAC000000000000000102"
+	clientBanksia = "01JBKFAC000000000000000103"
+)
 
-var buyerABN = "33102417032"
-var buyerName = "Pilot Co Pty Ltd"
-
-var clientIDs = []string{
-	"01JBKFAC000000000000000101",
-	"01JBKFAC000000000000000102",
-}
-
-func init() {
-	// Build a pool of valid ABNs by searching.
-	names := []string{
-		"Acme Supplies Pty Ltd", "Harbour Office Co", "Outback IT Services",
-		"Sydney Print Works", "Melbourne Freight Pty Ltd", "Brisbane Clean Co",
-		"Perth Power Tools", "Adelaide Legal Support", "Hobart Stationery",
-		"Darwin Remote Ops", "Canberra Advisory Group", "Gold Coast Events",
-		"Newcastle Steel Pty Ltd", "Wollongong Glass Co", "Geelong Parts Ltd",
-		"Cairns Tourism Ops", "Townsville Marine", "Ballarat Bakery Supply",
-		"Bendigo Farm Gear", "Toowoomba Ag Services",
-	}
-	found := generateValidABNs(len(names) + 5)
-	for i, name := range names {
-		suppliers = append(suppliers, struct {
-			ABN  string
-			Name string
-		}{ABN: found[i], Name: name})
-	}
-	// Ensure classic demo ABN is included.
-	suppliers[0] = struct {
-		ABN  string
-		Name string
-	}{"51824753556", "Acme Supplies Pty Ltd"}
-}
-
-func generateValidABNs(n int) []string {
-	out := []string{}
-	// Deterministic search from a seed space.
-	for base := 10000000000; len(out) < n && base < 90000000000; base++ {
-		cand := fmt.Sprintf("%011d", base)
-		if domain.ValidABN(cand) {
-			out = append(out, cand)
-		}
-		// stride to speed up
-		base += 97
-	}
-	if !domain.ValidABN(buyerABN) {
-		// find one for buyer
-		for i := 33000000000; i < 34000000000; i++ {
-			cand := fmt.Sprintf("%011d", i)
-			if domain.ValidABN(cand) {
-				buyerABN = cand
-				break
-			}
-		}
-	}
-	return out
-}
-
-// Options for generation.
+// Options for generation. Count and Seed are ignored: the demo corpus is a
+// fixed set of realistic invoices, not a random draw.
 type Options struct {
 	Count  int
 	Seed   int64
 	OutDir string
 }
 
-// Generate writes ~Count synthetic AU invoices with ground truth and seeded errors.
-func Generate(opts Options) error {
-	if opts.Count <= 0 {
-		opts.Count = 100
-	}
-	if opts.Seed == 0 {
-		opts.Seed = 42
-	}
+type demoClient struct {
+	ID      string
+	Name    string
+	ABN     string
+	Address string
+}
+
+type demoSupplier struct {
+	Name    string
+	ABN     string
+	Address string
+	// GSTTo, when set, is the last day of GST registration (YYYY-MM-DD).
+	GSTTo string
+}
+
+type demoInvoice struct {
+	ID          string
+	Client      string
+	Supplier    string
+	Number      string
+	Date        string // YYYY-MM-DD
+	Description string
+	Ex          string
+	Tax         string
+	Account     string
+	// GST and Total override the 10% calculation. Used for supplier errors
+	// and for the figure the extractor got wrong.
+	GST   string
+	Total string
+	// DocGST and DocTotal are what the paper invoice shows when that differs
+	// from the extraction (an extractor miss, not a supplier error).
+	DocGST     string
+	DocTotal   string
+	TaxInvoice bool
+	ShowABN    bool
+	ShowBuyer  bool
+	Confidence float64
+	Seeded     []string
+	Scenario   string
+	Note       string
+}
+
+// Generate writes the synthetic firm: three clients, believable suppliers,
+// and a mix of clean bills and one example of each Phase 0 check failure.
+func Generate(opts Options) (int, error) {
 	if opts.OutDir == "" {
 		opts.OutDir = "fixtures/invoices"
 	}
 	if err := os.MkdirAll(opts.OutDir, 0o755); err != nil {
-		return err
+		return 0, err
 	}
-	rng := rand.New(rand.NewSource(opts.Seed))
-
-	// Seed plan: ~8 GST arith, ~6 ABN, ~5 dup, rest clean.
-	seedGST := map[int]bool{}
-	seedABN := map[int]bool{}
-	seedDup := map[int]bool{}
-	for len(seedGST) < 8 {
-		seedGST[rng.Intn(opts.Count)] = true
-	}
-	for len(seedABN) < 6 {
-		i := rng.Intn(opts.Count)
-		if seedGST[i] {
-			continue
-		}
-		seedABN[i] = true
-	}
-	for len(seedDup) < 5 {
-		i := rng.Intn(opts.Count)
-		if seedGST[i] || seedABN[i] {
-			continue
-		}
-		seedDup[i] = true
+	if err := clearGenerated(opts.OutDir); err != nil {
+		return 0, err
 	}
 
-	type meta struct {
-		Count        int      `json:"count"`
-		Seed         int64    `json:"seed"`
-		SeededGST    []string `json:"seeded_gst_arith"`
-		SeededABN    []string `json:"seeded_gst_abn"`
-		SeededDup    []string `json:"seeded_dup_payment"`
-		BuyerABN     string   `json:"buyer_abn"`
-		Deregistered string   `json:"deregistered_abn"`
+	clients := demoClients()
+	suppliers := demoSuppliers()
+	invoices := demoInvoices()
+	byClient := map[string]demoClient{}
+	for _, c := range clients {
+		byClient[c.ID] = c
 	}
-	m := meta{Count: opts.Count, Seed: opts.Seed, BuyerABN: buyerABN}
-
-	// Pick a deregistered ABN (valid checksum, marked not GST in mirror).
-	dereg := ""
+	bySupplier := map[string]demoSupplier{}
 	for _, s := range suppliers {
-		if s.ABN != "51824753556" {
-			dereg = s.ABN
-			break
-		}
-	}
-	m.Deregistered = dereg
-
-	var dupSource *domain.GroundTruth
-
-	manifest := []domain.GroundTruth{}
-
-	cleanSuppliers := make([]struct {
-		ABN  string
-		Name string
-	}, 0, len(suppliers))
-	for _, s := range suppliers {
-		if s.ABN != dereg {
-			cleanSuppliers = append(cleanSuppliers, s)
-		}
-	}
-	if len(cleanSuppliers) == 0 {
-		return fmt.Errorf("no GST-registered suppliers available")
+		bySupplier[s.Name] = s
 	}
 
-	for i := 0; i < opts.Count; i++ {
-		id := fmt.Sprintf("inv-%03d", i+1)
-		// Clean invoices never draw the deregistered ABN. Only the seeded
-		// CHK-GST-ABN cases assign it, below.
-		sup := cleanSuppliers[rng.Intn(len(cleanSuppliers))]
-		clientID := clientIDs[i%len(clientIDs)]
-		dollars := 20 + rng.Intn(2500)
-		cents := rng.Intn(100)
-		exGST := decimal.NewFromInt(int64(dollars)).Add(decimal.NewFromInt(int64(cents)).Shift(-2))
-		// GST is 10% of the ex-GST amount, rounded half away from zero to the cent.
-		gst := exGST.Div(decimal.NewFromInt(10)).Round(2)
-		total := exGST.Add(gst)
-		day := 1 + rng.Intn(28)
-		month := 1 + rng.Intn(10)
-		issue := time.Date(2026, time.Month(month), day, 0, 0, 0, 0, time.UTC)
-		invNum := fmt.Sprintf("INV-%04d", 1000+i)
-		acct := []string{"400", "420", "453"}[rng.Intn(3)]
-		desc := []string{
-			"Office supplies", "Monthly retainer", "Freight", "Software subscription",
-			"Cleaning services", "Printing", "Hardware", "Professional fees",
-		}[rng.Intn(8)]
-
-		gt := domain.GroundTruth{
-			FixtureID: id,
-			ClientID:  clientID,
-			ExtractedInvoice: domain.ExtractedInvoice{
-				SupplierName:    sup.Name,
-				SupplierABN:     formatABN(sup.ABN),
-				InvoiceNumber:   invNum,
-				IssueDate:       issue.Format("2006-01-02"),
-				Description:     desc,
-				LineAmountExGST: exGST,
-				GSTAmount:       gst,
-				TotalIncGST:     total,
-				BuyerName:       buyerName,
-				BuyerABN:        formatABN(buyerABN),
-				AccountCode:     acct,
-				TaxCode:         "GST",
-				IsTaxInvoice:    true,
-				Currency:        "AUD",
-				Confidence:      0.96,
-			},
+	var truths []domain.GroundTruth
+	var scenarios []scenarioRow
+	for _, inv := range invoices {
+		client, ok := byClient[inv.Client]
+		if !ok {
+			return 0, fmt.Errorf("unknown client %s", inv.Client)
 		}
-
-		switch {
-		case seedGST[i]:
-			// Corrupt GST intentionally.
-			gt.GSTAmount = gst.Add(decimal.NewFromInt(5))
-			gt.TotalIncGST = exGST.Add(gt.GSTAmount)
-			gt.SeededErrors = []string{"CHK-GST-ARITH"}
-			m.SeededGST = append(m.SeededGST, id)
-		case seedABN[i]:
-			gt.SupplierName = "Deregistered Co"
-			gt.SupplierABN = formatABN(dereg)
-			gt.SeededErrors = []string{"CHK-GST-ABN"}
-			m.SeededABN = append(m.SeededABN, id)
-		case seedDup[i]:
-			if dupSource == nil {
-				// First dup seed becomes the source; keep clean and remember.
-				cp := gt
-				dupSource = &cp
-				gt.SeededErrors = nil
-			} else {
-				gt.SupplierName = dupSource.SupplierName
-				gt.SupplierABN = dupSource.SupplierABN
-				gt.InvoiceNumber = dupSource.InvoiceNumber
-				gt.LineAmountExGST = dupSource.LineAmountExGST
-				gt.GSTAmount = dupSource.GSTAmount
-				gt.TotalIncGST = dupSource.TotalIncGST
-				gt.ClientID = dupSource.ClientID
-				d, _ := time.Parse("2006-01-02", dupSource.IssueDate)
-				gt.IssueDate = d.AddDate(0, 0, 2).Format("2006-01-02")
-				gt.SeededErrors = []string{"CHK-DUP-PAYMENT"}
-				m.SeededDup = append(m.SeededDup, id)
-			}
+		supplier, ok := bySupplier[inv.Supplier]
+		if !ok {
+			return 0, fmt.Errorf("unknown supplier %s", inv.Supplier)
 		}
-
-		if err := writeFixture(opts.OutDir, gt); err != nil {
-			return err
+		gt, source, err := buildInvoice(inv, client, supplier)
+		if err != nil {
+			return 0, err
 		}
-		manifest = append(manifest, gt)
+		if err := writeFixture(opts.OutDir, gt, source); err != nil {
+			return 0, err
+		}
+		truths = append(truths, gt)
+		scenarios = append(scenarios, scenarioRow{
+			FixtureID:     inv.ID,
+			InvoiceNumber: inv.Number,
+			Client:        client.Name,
+			Scenario:      inv.Scenario,
+			SeededErrors:  inv.Seeded,
+		})
 	}
 
-	// ABN mirror for all suppliers + deregistered flag.
-	if err := writeABNMirror(filepath.Join(filepath.Dir(opts.OutDir), "abn-mirror", "mirror.json"), suppliers, dereg, buyerABN); err != nil {
-		return err
+	if err := writeABNMirror(filepath.Join(filepath.Dir(opts.OutDir), "abn-mirror", "mirror.json"), suppliers, clients); err != nil {
+		return 0, err
 	}
 
-	mb, _ := json.MarshalIndent(m, "", "  ")
+	manifest := struct {
+		Count     int           `json:"count"`
+		Corpus    string        `json:"corpus"`
+		Clients   []demoClient  `json:"clients"`
+		Scenarios []scenarioRow `json:"scenarios"`
+		// Deregistered is the supplier whose GST registration has ended.
+		Deregistered string `json:"deregistered_abn"`
+	}{
+		Count:        len(invoices),
+		Corpus:       "au-accountant-demo",
+		Clients:      clients,
+		Scenarios:    scenarios,
+		Deregistered: digits(bySupplier["Lane Cove Catering Pty Ltd"].ABN),
+	}
+	mb, err := json.MarshalIndent(manifest, "", "  ")
+	if err != nil {
+		return 0, err
+	}
 	if err := os.WriteFile(filepath.Join(opts.OutDir, "manifest.json"), mb, 0o644); err != nil {
-		return err
+		return 0, err
 	}
-	gb, _ := json.MarshalIndent(manifest, "", "  ")
-	return os.WriteFile(filepath.Join(opts.OutDir, "ground-truth.json"), gb, 0o644)
+	gb, err := json.MarshalIndent(truths, "", "  ")
+	if err != nil {
+		return 0, err
+	}
+	if err := os.WriteFile(filepath.Join(opts.OutDir, "ground-truth.json"), gb, 0o644); err != nil {
+		return 0, err
+	}
+	return len(invoices), nil
 }
 
-func writeFixture(dir string, gt domain.GroundTruth) error {
-	text := fmt.Sprintf(`TAX INVOICE
-Supplier: %s
-ABN: %s
-Invoice: %s
-Date: %s
-Description: %s
-ex_gst: %s
-gst: %s
-total: %s
-buyer: %s
-buyer_abn: %s
-account: %s
-tax_code: %s
-`, gt.SupplierName, gt.SupplierABN, gt.InvoiceNumber, gt.IssueDate, gt.Description,
-		gt.LineAmountExGST.StringFixed(2), gt.GSTAmount.StringFixed(2), gt.TotalIncGST.StringFixed(2),
-		gt.BuyerName, gt.BuyerABN, gt.AccountCode, gt.TaxCode)
+type scenarioRow struct {
+	FixtureID     string   `json:"fixture_id"`
+	InvoiceNumber string   `json:"invoice_number"`
+	Client        string   `json:"client"`
+	Scenario      string   `json:"scenario"`
+	SeededErrors  []string `json:"seeded_errors,omitempty"`
+}
 
-	txtPath := filepath.Join(dir, gt.FixtureID+".txt")
-	if err := os.WriteFile(txtPath, []byte(text), 0o644); err != nil {
+func demoClients() []demoClient {
+	return []demoClient{
+		{ID: clientHarbour, Name: "Harbour & Co Consulting Pty Ltd", ABN: "33102417032", Address: "Level 8, 1 Margaret Street, Sydney NSW 2000"},
+		{ID: clientRedgum, Name: "Redgum Hospitality Pty Ltd", ABN: "45678912371", Address: "210 Swan Street, Richmond VIC 3121"},
+		{ID: clientBanksia, Name: "Banksia Family Law Pty Ltd", ABN: "30111222361", Address: "Level 2, 75 Eagle Street, Brisbane QLD 4000"},
+	}
+}
+
+func demoSuppliers() []demoSupplier {
+	return []demoSupplier{
+		{Name: "Northside Plumbing & Gas Pty Ltd", ABN: "84001234609", Address: "12 Walker Street, North Sydney NSW 2060"},
+		{Name: "Pacific Cloud Software Pty Ltd", ABN: "22004567891", Address: "Level 4, 120 Sussex Street, Sydney NSW 2000"},
+		{Name: "Harbour Stationery Co Pty Ltd", ABN: "15098765450", Address: "88 George Street, The Rocks NSW 2000"},
+		{Name: "Southern Cross Internet Pty Ltd", ABN: "49012345686", Address: "5 Martin Place, Sydney NSW 2000"},
+		{Name: "Watt & Co Electricians Pty Ltd", ABN: "86007654338", Address: "40 Military Road, Neutral Bay NSW 2089"},
+		{Name: "Kingsford Print Pty Ltd", ABN: "25001478548", Address: "19 Gardeners Road, Kingsford NSW 2032"},
+		{Name: "Lane Cove Catering Pty Ltd", ABN: "94003322122", Address: "8 Burns Bay Road, Lane Cove NSW 2066", GSTTo: "2024-06-30"},
+		{Name: "Harbour City Couriers Pty Ltd", ABN: "12009876559", Address: "14 Clarence Street, Sydney NSW 2000"},
+		{Name: "Yarra Fresh Markets Pty Ltd", ABN: "58001239892", Address: "210 Swan Street, Richmond VIC 3121"},
+		{Name: "Southbank Cleaning Services Pty Ltd", ABN: "81002345770", Address: "3 Southbank Boulevard, Southbank VIC 3006"},
+		{Name: "Yarra Energy Retail Pty Ltd", ABN: "61004568180", Address: "Level 10, 500 Bourke Street, Melbourne VIC 3000"},
+		{Name: "Queen Street Conveyancing Pty Ltd", ABN: "72003457023", Address: "90 Queen Street, Melbourne VIC 3000"},
+		{Name: "Carlton Kitchen Co Pty Ltd", ABN: "91005678290", Address: "55 Lygon Street, Carlton VIC 3053"},
+		{Name: "Docklands Linen Service Pty Ltd", ABN: "27007890151", Address: "18 Docklands Drive, Docklands VIC 3008"},
+		{Name: "Creek Street Stationery Pty Ltd", ABN: "36008901249", Address: "75 Creek Street, Brisbane QLD 4000"},
+		{Name: "River Transcripts Pty Ltd", ABN: "47009012350", Address: "12 Eagle Street, Brisbane QLD 4000"},
+		{Name: "Spring Hill Motor Inn Pty Ltd", ABN: "68002345960", Address: "28 Leichhardt Street, Spring Hill QLD 4000"},
+		{Name: "Fortitude Cleaning Pty Ltd", ABN: "79003456881", Address: "6 James Street, Fortitude Valley QLD 4006"},
+		{Name: "West End Print Pty Ltd", ABN: "53001456793", Address: "140 Boundary Street, West End QLD 4101"},
+	}
+}
+
+func demoInvoices() []demoInvoice {
+	h, r, b := clientHarbour, clientRedgum, clientBanksia
+	return []demoInvoice{
+		{ID: "inv-001", Client: h, Supplier: "Northside Plumbing & Gas Pty Ltd", Number: "NS-1842", Date: "2026-11-12", Description: "Gas compliance certificate, Margaret Street office", Ex: "480.00", Tax: "GST", Account: "473", Scenario: "clean", Confidence: 0.98},
+		{ID: "inv-002", Client: h, Supplier: "Pacific Cloud Software Pty Ltd", Number: "PC-3391", Date: "2026-11-03", Description: "Workspace subscription, 3 users, November", Ex: "90.00", Tax: "GST", Account: "485", Scenario: "clean", Confidence: 0.99},
+		{ID: "inv-003", Client: h, Supplier: "Harbour Stationery Co Pty Ltd", Number: "HS-2204", Date: "2026-11-18", Description: "A4 letterhead and envelopes", Ex: "64.50", Tax: "GST", Account: "461", Scenario: "clean", Confidence: 0.97},
+		{ID: "inv-004", Client: h, Supplier: "Southern Cross Internet Pty Ltd", Number: "SC-1188", Date: "2026-11-01", Description: "NBN business 100/40, November", Ex: "129.00", Tax: "GST", Account: "489", Scenario: "clean", Confidence: 0.98},
+		{ID: "inv-005", Client: h, Supplier: "Watt & Co Electricians Pty Ltd", Number: "WC-7741", Date: "2026-11-21", Description: "Switchboard inspection, 2 hours", Ex: "360.00", Tax: "GST", Account: "999", Scenario: "gated-suspense", Seeded: []string{"CHK-ACCT-VALID"}, Confidence: 0.95},
+		{ID: "inv-006", Client: h, Supplier: "Kingsford Print Pty Ltd", Number: "KP-901", Date: "2026-11-11", Description: "Quote for 500 letterheads, uncoated", Ex: "240.00", GST: "24.00", Total: "264.00", Tax: "GST", Account: "461", TaxInvoice: false, ShowABN: false, Scenario: "not-tax-invoice", Seeded: []string{"CHK-INV-FIELDS"}, Note: "Ask them to reissue this as a tax invoice with their ABN.", Confidence: 0.9},
+		{ID: "inv-007", Client: h, Supplier: "Lane Cove Catering Pty Ltd", Number: "LC-5521", Date: "2026-11-09", Description: "Working lunch, client workshop", Ex: "220.00", Tax: "GST", Account: "420", Scenario: "gst-registration-ended", Seeded: []string{"CHK-GST-ABN"}, Confidence: 0.93},
+		{ID: "inv-008", Client: h, Supplier: "Harbour City Couriers Pty Ltd", Number: "BC-4402", Date: "2026-11-04", Description: "Overnight satchel, Melbourne filing", Ex: "186.00", Tax: "GST", Account: "425", Scenario: "duplicate-original", Confidence: 0.98},
+		{ID: "inv-009", Client: h, Supplier: "Harbour City Couriers Pty Ltd", Number: "BC-4402", Date: "2026-11-06", Description: "Overnight satchel, Melbourne filing", Ex: "186.00", Tax: "GST", Account: "425", Scenario: "duplicate-copy", Seeded: []string{"CHK-DUP-PAYMENT"}, Note: "Second copy of BC-4402, emailed again on 6 November.", Confidence: 0.97},
+		{ID: "inv-010", Client: r, Supplier: "Yarra Fresh Markets Pty Ltd", Number: "YF-331", Date: "2026-11-08", Description: "Mixed salad leaves, sourdough and milk (basic food)", Ex: "86.40", Tax: "FRE", Account: "310", Scenario: "gst-free-food", Confidence: 0.96},
+		{ID: "inv-011", Client: r, Supplier: "Southbank Cleaning Services Pty Ltd", Number: "SB-1902", Date: "2026-11-14", Description: "Night clean, Richmond cafe", Ex: "540.00", Tax: "GST", Account: "408", Scenario: "clean", Confidence: 0.98},
+		{ID: "inv-012", Client: r, Supplier: "Yarra Energy Retail Pty Ltd", Number: "YE-8841", Date: "2026-11-16", Description: "Electricity, Richmond cafe, 1–31 October", Ex: "880.00", Tax: "GST", Account: "445", Scenario: "clean", Confidence: 0.97},
+		{ID: "inv-013", Client: r, Supplier: "Queen Street Conveyancing Pty Ltd", Number: "QS-19", Date: "2026-11-02", Description: "Stamp duty on dishwasher finance (no GST)", Ex: "640.00", Tax: "BAS Excluded", Account: "429", Scenario: "bas-excluded", Confidence: 0.95},
+		{ID: "inv-014", Client: r, Supplier: "Carlton Kitchen Co Pty Ltd", Number: "CK-4410", Date: "2026-11-19", Description: "Staff Christmas lunch, 18 November", Ex: "2400.00", Tax: "GST", Account: "420", ShowBuyer: false, Scenario: "buyer-missing-1000", Seeded: []string{"CHK-INV-1000"}, Confidence: 0.94},
+		{ID: "inv-015", Client: r, Supplier: "Docklands Linen Service Pty Ltd", Number: "DL-778", Date: "2026-11-07", Description: "Table linen hire, Richmond cafe", Ex: "200.00", GST: "25.00", Total: "225.00", Tax: "GST", Account: "429", Scenario: "gst-wrong-rate", Seeded: []string{"CHK-GST-ARITH"}, Note: "Supplier calculated GST at 12.5% ($25 on $200). Australian GST is 10% ($20).", Confidence: 0.92},
+		{ID: "inv-016", Client: b, Supplier: "Creek Street Stationery Pty Ltd", Number: "CS-55", Date: "2026-11-05", Description: "Lever arch files and toner", Ex: "45.00", Tax: "GST", Account: "461", Scenario: "clean", Confidence: 0.99},
+		{ID: "inv-017", Client: b, Supplier: "River Transcripts Pty Ltd", Number: "RT-3002", Date: "2026-11-10", Description: "Transcript, Nguyen matter, 10 November", Ex: "320.00", Tax: "GST", Account: "441", Scenario: "clean", Confidence: 0.98},
+		{ID: "inv-018", Client: b, Supplier: "Spring Hill Motor Inn Pty Ltd", Number: "SH-88", Date: "2026-11-22", Description: "Accommodation, partner conference 21–22 November", Ex: "410.00", Tax: "GST", Account: "493", Scenario: "clean", Confidence: 0.97},
+		{ID: "inv-019", Client: b, Supplier: "Fortitude Cleaning Pty Ltd", Number: "FC-612", Date: "2026-11-15", Description: "Weekly clean, Eagle Street office", Ex: "275.00", Tax: "GST", Account: "408", Scenario: "clean", Confidence: 0.98},
+		{ID: "inv-020", Client: b, Supplier: "West End Print Pty Ltd", Number: "WE-1408", Date: "2026-11-13", Description: "Business cards, 250, uncoated", Ex: "150.00", GST: "18.00", Total: "168.00", DocGST: "15.00", DocTotal: "165.00", Tax: "GST", Account: "461", Scenario: "extraction-gst", Seeded: []string{"CHK-GST-ARITH"}, Note: "The paper invoice shows GST $15.00 and total $165.00. The extractor read $18.00 and $168.00.", Confidence: 0.62},
+	}
+}
+
+func buildInvoice(inv demoInvoice, client demoClient, supplier demoSupplier) (domain.GroundTruth, string, error) {
+	ex, err := decimal.NewFromString(inv.Ex)
+	if err != nil {
+		return domain.GroundTruth{}, "", err
+	}
+	gst, total := gstAndTotal(ex, inv.Tax)
+	if inv.GST != "" {
+		gst, err = decimal.NewFromString(inv.GST)
+		if err != nil {
+			return domain.GroundTruth{}, "", err
+		}
+	}
+	if inv.Total != "" {
+		total, err = decimal.NewFromString(inv.Total)
+		if err != nil {
+			return domain.GroundTruth{}, "", err
+		}
+	}
+	docGST, docTotal := gst, total
+	if inv.DocGST != "" {
+		docGST, err = decimal.NewFromString(inv.DocGST)
+		if err != nil {
+			return domain.GroundTruth{}, "", err
+		}
+		docTotal, err = decimal.NewFromString(inv.DocTotal)
+		if err != nil {
+			return domain.GroundTruth{}, "", err
+		}
+	}
+
+	showABN := true
+	if inv.Scenario == "not-tax-invoice" {
+		showABN = inv.ShowABN
+	}
+	showBuyer := true
+	if inv.Scenario == "buyer-missing-1000" {
+		showBuyer = false
+	}
+	taxInvoice := inv.Scenario != "not-tax-invoice"
+	conf := inv.Confidence
+	if conf == 0 {
+		conf = 0.97
+	}
+
+	extracted := domain.ExtractedInvoice{
+		SupplierName:    supplier.Name,
+		InvoiceNumber:   inv.Number,
+		IssueDate:       inv.Date,
+		Description:     inv.Description,
+		LineAmountExGST: ex,
+		GSTAmount:       gst,
+		TotalIncGST:     total,
+		AccountCode:     inv.Account,
+		TaxCode:         inv.Tax,
+		IsTaxInvoice:    taxInvoice,
+		Currency:        "AUD",
+		Confidence:      conf,
+	}
+	if showABN {
+		extracted.SupplierABN = formatABN(supplier.ABN)
+	}
+	if showBuyer {
+		extracted.BuyerName = client.Name
+		extracted.BuyerABN = formatABN(client.ABN)
+	}
+
+	source := renderSource(inv, client, supplier, docGST, docTotal, showABN, showBuyer, taxInvoice)
+	gt := domain.GroundTruth{
+		ExtractedInvoice: extracted,
+		SeededErrors:     inv.Seeded,
+		FixtureID:        inv.ID,
+		ClientID:         client.ID,
+	}
+	return gt, source, nil
+}
+
+func gstAndTotal(ex decimal.Decimal, tax string) (decimal.Decimal, decimal.Decimal) {
+	if tax == "FRE" || tax == "BAS Excluded" {
+		return decimal.Zero, ex
+	}
+	gst := ex.Div(decimal.NewFromInt(10)).Round(2)
+	return gst, ex.Add(gst)
+}
+
+func renderSource(inv demoInvoice, client demoClient, supplier demoSupplier, gst, total decimal.Decimal, showABN, showBuyer, taxInvoice bool) string {
+	var b strings.Builder
+	if taxInvoice {
+		b.WriteString("TAX INVOICE\n")
+	} else {
+		b.WriteString("QUOTATION — this is not a tax invoice\n")
+	}
+	fmt.Fprintf(&b, "Supplier: %s\n", supplier.Name)
+	if supplier.Address != "" {
+		b.WriteString(supplier.Address + "\n")
+	}
+	if showABN {
+		fmt.Fprintf(&b, "ABN: %s\n", formatABN(supplier.ABN))
+	} else {
+		b.WriteString("ABN:\n")
+	}
+	fmt.Fprintf(&b, "Invoice: %s\n", inv.Number)
+	fmt.Fprintf(&b, "Date: %s\n", longDate(inv.Date))
+	fmt.Fprintf(&b, "Description: %s\n", inv.Description)
+	fmt.Fprintf(&b, "Ex-GST: %s\n", mustMoney(inv.Ex))
+	fmt.Fprintf(&b, "GST: %s\n", gst.StringFixed(2))
+	fmt.Fprintf(&b, "Total: %s\n", total.StringFixed(2))
+	if showBuyer {
+		fmt.Fprintf(&b, "Buyer: %s\n", client.Name)
+		if client.Address != "" {
+			b.WriteString(client.Address + "\n")
+		}
+		fmt.Fprintf(&b, "Buyer ABN: %s\n", formatABN(client.ABN))
+	}
+	fmt.Fprintf(&b, "Account: %s\n", inv.Account)
+	fmt.Fprintf(&b, "Tax code: %s\n", inv.Tax)
+	if inv.Note != "" {
+		fmt.Fprintf(&b, "\n%s\n", inv.Note)
+	}
+	return b.String()
+}
+
+func mustMoney(s string) string {
+	d, err := decimal.NewFromString(s)
+	if err != nil {
+		return s
+	}
+	return d.StringFixed(2)
+}
+
+func longDate(iso string) string {
+	t, err := time.Parse("2006-01-02", iso)
+	if err != nil {
+		return iso
+	}
+	return t.Format("2 January 2006")
+}
+
+func clearGenerated(dir string) error {
+	entries, err := os.ReadDir(dir)
+	if err != nil {
 		return err
 	}
-	// Extraction sidecar (what mock extractor returns — includes seeded errors as-is).
+	for _, e := range entries {
+		name := e.Name()
+		if name == "README.md" || name == ".gitkeep" || strings.HasPrefix(name, ".") {
+			continue
+		}
+		if err := os.Remove(filepath.Join(dir, name)); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func writeFixture(dir string, gt domain.GroundTruth, source string) error {
+	if err := os.WriteFile(filepath.Join(dir, gt.FixtureID+".txt"), []byte(source), 0o644); err != nil {
+		return err
+	}
 	eb, err := json.MarshalIndent(gt.ExtractedInvoice, "", "  ")
 	if err != nil {
 		return err
@@ -291,10 +395,7 @@ tax_code: %s
 	return os.WriteFile(filepath.Join(dir, gt.FixtureID+".truth.json"), gb, 0o644)
 }
 
-func writeABNMirror(path string, suppliers []struct {
-	ABN  string
-	Name string
-}, dereg, buyer string) error {
+func writeABNMirror(path string, suppliers []demoSupplier, clients []demoClient) error {
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 		return err
 	}
@@ -306,29 +407,32 @@ func writeABNMirror(path string, suppliers []struct {
 		GSTEffectiveFrom *string `json:"gst_effective_from,omitempty"`
 		GSTEffectiveTo   *string `json:"gst_effective_to,omitempty"`
 	}
-	from := "2020-01-01"
+	from := "2018-07-01"
 	var entries []entry
 	seen := map[string]bool{}
-	for _, s := range suppliers {
-		if seen[s.ABN] {
-			continue
+	add := func(e entry) {
+		abn := digits(e.ABN)
+		if seen[abn] {
+			return
 		}
-		seen[s.ABN] = true
-		e := entry{ABN: s.ABN, EntityName: s.Name, Active: true, GSTRegistered: true, GSTEffectiveFrom: &from}
-		if s.ABN == dereg {
-			e.EntityName = "Deregistered Co"
-			e.GSTRegistered = false
-			e.GSTEffectiveFrom = nil
-		}
+		seen[abn] = true
+		e.ABN = abn
 		entries = append(entries, e)
 	}
-	entries = append(entries, entry{ABN: buyer, EntityName: buyerName, Active: true, GSTRegistered: true, GSTEffectiveFrom: &from})
-	// Classic demo ABN
-	if !seen["51824753556"] {
-		entries = append(entries, entry{ABN: "51824753556", EntityName: "Acme Supplies Pty Ltd", Active: true, GSTRegistered: true, GSTEffectiveFrom: &from})
+	for _, s := range suppliers {
+		e := entry{ABN: s.ABN, EntityName: s.Name, Active: true, GSTRegistered: true, GSTEffectiveFrom: &from}
+		if s.GSTTo != "" {
+			to := s.GSTTo
+			e.GSTEffectiveTo = &to
+		}
+		add(e)
 	}
-	// Known deregistered fixture ABN used in checks broken fixtures
-	entries = append(entries, entry{ABN: "53004085616", EntityName: "Deregistered Co", Active: true, GSTRegistered: false})
+	for _, c := range clients {
+		add(entry{ABN: c.ABN, EntityName: c.Name, Active: true, GSTRegistered: true, GSTEffectiveFrom: &from})
+	}
+	// Classic fixture ABNs used by the checks tests and older examples.
+	add(entry{ABN: "51824753556", EntityName: "Acme Supplies Pty Ltd", Active: true, GSTRegistered: true, GSTEffectiveFrom: &from})
+	add(entry{ABN: "53004085616", EntityName: "Deregistered Co", Active: true, GSTRegistered: false})
 	b, err := json.MarshalIndent(entries, "", "  ")
 	if err != nil {
 		return err
@@ -342,4 +446,8 @@ func formatABN(digits string) string {
 		return digits
 	}
 	return d[0:2] + " " + d[2:5] + " " + d[5:8] + " " + d[8:11]
+}
+
+func digits(s string) string {
+	return domain.NormaliseABN(s)
 }

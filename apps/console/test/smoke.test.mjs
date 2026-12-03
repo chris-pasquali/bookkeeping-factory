@@ -23,6 +23,10 @@ test("console page is keyboard-first review surface", () => {
   assert.match(layout, /r reject/);
   assert.match(layout, /Cmd\/Ctrl\+Enter approve/);
   assert.doesNotMatch(layout, /space open/);
+  assert.match(page, /Australia\/Sydney/);
+  assert.match(page, /NEXT_PUBLIC_FACTORY_API_TOKEN/);
+  assert.match(page, /Document says/);
+  assert.match(page, /Draft only/);
 });
 
 test("no lodge/pay/finalise in console sources", () => {
