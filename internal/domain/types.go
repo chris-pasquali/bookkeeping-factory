@@ -63,19 +63,23 @@ func (c CheckResult) Blocks() bool {
 
 // Item is a reviewable work unit (one invoice / document).
 type Item struct {
-	ID            string            `json:"id"`
-	CaseID        string            `json:"case_id"`
-	ClientID      string            `json:"client_id"`
-	Kind          string            `json:"kind"`
-	SourceRef     string            `json:"source_ref"`
-	SourceText    string            `json:"source_text,omitempty"`
-	Extraction    ExtractedInvoice  `json:"extraction"`
-	CheckResults  []CheckResult     `json:"check_results"`
-	Status        string            `json:"status"`
-	Confidence    float64           `json:"confidence"`
-	ReviewSeconds float64           `json:"review_seconds,omitempty"`
-	GroundTruth   *GroundTruth      `json:"ground_truth,omitempty"`
-	CreatedAt     time.Time         `json:"created_at"`
+	ID             string           `json:"id"`
+	CaseID         string           `json:"case_id"`
+	ClientID       string           `json:"client_id"`
+	Kind           string           `json:"kind"`
+	SourceRef      string           `json:"source_ref"`
+	SourceText     string           `json:"source_text,omitempty"`
+	Extraction     ExtractedInvoice `json:"extraction"`
+	CheckResults   []CheckResult    `json:"check_results"`
+	Status         string           `json:"status"`
+	Confidence     float64          `json:"confidence"`
+	ReviewSeconds  float64          `json:"review_seconds,omitempty"`
+	StagedLedgerID string           `json:"staged_ledger_id,omitempty"`
+	StagedBill     *BillDraft       `json:"staged_bill,omitempty"`
+	DecisionReason string           `json:"decision_reason,omitempty"`
+	DecisionNote   string           `json:"decision_note,omitempty"`
+	GroundTruth    *GroundTruth     `json:"ground_truth,omitempty"`
+	CreatedAt      time.Time        `json:"created_at"`
 }
 
 // BlocksStaging reports whether any failing check blocks ledger write.
@@ -90,18 +94,18 @@ func (i Item) BlocksStaging() bool {
 
 // ApprovalRecord is required before any Tier B stage write.
 type ApprovalRecord struct {
-	ID                      string    `json:"id"`
-	ClientID                string    `json:"client_id"`
-	CaseID                  string    `json:"case_id"`
-	ItemIDs                 []string  `json:"item_ids"`
-	ApproverID              string    `json:"approver_id"`
-	ApproverRole            string    `json:"approver_role"`
-	TPBRegistration         string    `json:"tpb_registration,omitempty"`
-	Decision                string    `json:"decision"`
-	Note                    string    `json:"note,omitempty"`
-	RenderedPayloadSHA256   string    `json:"rendered_payload_sha256"`
-	Attested                bool      `json:"attested"`
-	ApprovedAt              time.Time `json:"approved_at"`
+	ID                    string    `json:"id"`
+	ClientID              string    `json:"client_id"`
+	CaseID                string    `json:"case_id"`
+	ItemIDs               []string  `json:"item_ids"`
+	ApproverID            string    `json:"approver_id"`
+	ApproverRole          string    `json:"approver_role"`
+	TPBRegistration       string    `json:"tpb_registration,omitempty"`
+	Decision              string    `json:"decision"`
+	Note                  string    `json:"note,omitempty"`
+	RenderedPayloadSHA256 string    `json:"rendered_payload_sha256"`
+	Attested              bool      `json:"attested"`
+	ApprovedAt            time.Time `json:"approved_at"`
 }
 
 // ConsentRev records which AI providers a client has consented to.
@@ -118,14 +122,14 @@ type ConsentRev struct {
 
 // Client is a multi-tenant entity file owner.
 type Client struct {
-	ID             string `json:"id"`
-	TenantID       string `json:"tenant_id"`
-	Name           string `json:"name"`
-	ABN            string `json:"abn"`
-	EntityType     string `json:"entity_type"`
-	GSTRegistered  bool   `json:"gst_registered"`
-	ConsentRevID   string `json:"consent_rev_id"`
-	Status         string `json:"status"`
+	ID            string `json:"id"`
+	TenantID      string `json:"tenant_id"`
+	Name          string `json:"name"`
+	ABN           string `json:"abn"`
+	EntityType    string `json:"entity_type"`
+	GSTRegistered bool   `json:"gst_registered"`
+	ConsentRevID  string `json:"consent_rev_id"`
+	Status        string `json:"status"`
 }
 
 // Account describes a chart-of-accounts line for CHK-ACCT-VALID.

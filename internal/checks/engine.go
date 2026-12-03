@@ -11,12 +11,12 @@ import (
 
 // Check IDs for Phase 0.
 const (
-	CHKInvFields   = "CHK-INV-FIELDS"
-	CHKInv1000     = "CHK-INV-1000"
-	CHKGSTArith    = "CHK-GST-ARITH"
-	CHKGSTABN      = "CHK-GST-ABN"
-	CHKDupPayment  = "CHK-DUP-PAYMENT"
-	CHKAcctValid   = "CHK-ACCT-VALID"
+	CHKInvFields  = "CHK-INV-FIELDS"
+	CHKInv1000    = "CHK-INV-1000"
+	CHKGSTArith   = "CHK-GST-ARITH"
+	CHKGSTABN     = "CHK-GST-ABN"
+	CHKDupPayment = "CHK-DUP-PAYMENT"
+	CHKAcctValid  = "CHK-ACCT-VALID"
 )
 
 // ABNLookup looks up supplier GST registration at a date.
@@ -26,10 +26,10 @@ type ABNLookup interface {
 
 // ABNStatus from the local mirror / ABR.
 type ABNStatus struct {
-	ABN            string
-	EntityName     string
-	Active         bool
-	GSTRegistered  bool
+	ABN              string
+	EntityName       string
+	Active           bool
+	GSTRegistered    bool
 	GSTEffectiveFrom *time.Time
 	GSTEffectiveTo   *time.Time
 }
@@ -95,8 +95,10 @@ func CheckInvFields(inv domain.ExtractedInvoice) domain.CheckResult {
 	if inv.TotalIncGST.IsZero() && inv.LineAmountExGST.IsZero() {
 		missing = append(missing, "price")
 	}
-	gstOK := !inv.GSTAmount.IsZero() || inv.GSTInclusiveNote
-	if !gstOK {
+	// A stated GST amount is required on taxable invoices. GST-free (FRE) and
+	// BAS Excluded supplies satisfy the field with a zero GST amount; the
+	// arithmetic check enforces that zero.
+	if !gstFieldSatisfied(inv) {
 		missing = append(missing, "gst_amount_or_inclusive_note")
 	}
 	if len(missing) > 0 {
@@ -124,30 +126,95 @@ func CheckInv1000(inv domain.ExtractedInvoice) domain.CheckResult {
 	return pass(CHKInv1000, map[string]any{"total": total.String(), "threshold_applies": true})
 }
 
-// CheckGSTArith — GST must equal exactly 1/11 of taxable portion (cent tolerance).
+// gstTolerance is the cent tolerance for mixed supplies and half-up rounding.
+// Two cents, expressed as an exact decimal (not a float).
+var gstTolerance = decimal.RequireFromString("0.02")
+
+// isZeroRated reports GST-free and BAS-excluded tax codes.
+func isZeroRated(taxCode string) bool {
+	switch strings.ToUpper(strings.TrimSpace(taxCode)) {
+	case "FRE", "BAS EXCLUDED":
+		return true
+	default:
+		return false
+	}
+}
+
+func gstFieldSatisfied(inv domain.ExtractedInvoice) bool {
+	if inv.GSTInclusiveNote || isZeroRated(inv.TaxCode) {
+		return true
+	}
+	return !inv.GSTAmount.IsZero()
+}
+
+// roundMoney rounds half away from zero to the cent (shopspring Decimal.Round).
+func roundMoney(d decimal.Decimal) decimal.Decimal {
+	return d.Round(2)
+}
+
+// CheckGSTArith — Australian GST is 10% of the ex-GST amount, which is also
+// 1/11 of the GST-inclusive total. FRE and BAS Excluded must be zero GST with
+// ex-GST equal to the total. Taxable invoices must also satisfy ex-GST + GST = total.
 func CheckGSTArith(inv domain.ExtractedInvoice) domain.CheckResult {
-	// Taxable portion = line ex-GST when present; else total * 10/11.
-	var taxable decimal.Decimal
-	if !inv.LineAmountExGST.IsZero() {
-		taxable = inv.LineAmountExGST
-	} else if !inv.TotalIncGST.IsZero() {
-		taxable = inv.TotalIncGST.Mul(decimal.NewFromInt(10)).Div(decimal.NewFromInt(11))
-	} else {
+	ex := roundMoney(inv.LineAmountExGST)
+	stated := roundMoney(inv.GSTAmount)
+	total := roundMoney(inv.TotalIncGST)
+
+	if isZeroRated(inv.TaxCode) {
+		computed := map[string]any{
+			"tax_code":   strings.TrimSpace(inv.TaxCode),
+			"ex_gst":     ex.StringFixed(2),
+			"stated_gst": stated.StringFixed(2),
+			"total":      total.StringFixed(2),
+		}
+		if !stated.IsZero() {
+			return fail(CHKGSTArith, fmt.Sprintf("%s invoice must have GST 0.00, stated %s", strings.TrimSpace(inv.TaxCode), stated.StringFixed(2)),
+				computed, map[string]any{"gst": "0.00", "total": ex.StringFixed(2)})
+		}
+		if !ex.Equal(total) {
+			return fail(CHKGSTArith, fmt.Sprintf("%s invoice ex-GST %s must equal total %s", strings.TrimSpace(inv.TaxCode), ex.StringFixed(2), total.StringFixed(2)),
+				computed, map[string]any{"gst": "0.00", "total": ex.StringFixed(2)})
+		}
+		return domain.CheckResult{CheckID: CHKGSTArith, Verdict: domain.VerdictPass, Computed: computed}
+	}
+
+	var expected decimal.Decimal
+	var basis string
+	switch {
+	case !ex.IsZero():
+		expected = roundMoney(ex.Div(decimal.NewFromInt(10)))
+		basis = "ex_gst/10"
+	case !total.IsZero():
+		expected = roundMoney(total.Div(decimal.NewFromInt(11)))
+		basis = "total/11"
+	default:
 		return fail(CHKGSTArith, "no amounts to recompute GST", nil, nil)
 	}
-	expected := taxable.Div(decimal.NewFromInt(11)).Round(2)
-	stated := inv.GSTAmount.Round(2)
-	diff := stated.Sub(expected).Abs()
-	tol := decimal.NewFromFloat(0.02) // 2c rounding tolerance for mixed supplies
+	gstDiff := stated.Sub(expected).Abs()
 	computed := map[string]any{
-		"taxable":      taxable.StringFixed(2),
+		"basis":        basis,
+		"ex_gst":       ex.StringFixed(2),
+		"total":        total.StringFixed(2),
 		"computed_gst": expected.StringFixed(2),
 		"stated_gst":   stated.StringFixed(2),
-		"diff":         diff.StringFixed(2),
+		"diff":         gstDiff.StringFixed(2),
 	}
-	if diff.GreaterThan(tol) {
-		return fail(CHKGSTArith, fmt.Sprintf("GST mismatch: stated %s computed %s", stated, expected),
-			computed, map[string]any{"gst": expected.StringFixed(2)})
+	expectedMap := map[string]any{"gst": expected.StringFixed(2)}
+	if gstDiff.GreaterThan(gstTolerance) {
+		return fail(CHKGSTArith, fmt.Sprintf("GST mismatch: stated %s computed %s", stated.StringFixed(2), expected.StringFixed(2)),
+			computed, expectedMap)
+	}
+	// When the ex-GST amount is present, the three figures have to foot.
+	if !ex.IsZero() {
+		sumDiff := ex.Add(stated).Sub(total).Abs()
+		computed["sum_diff"] = sumDiff.StringFixed(2)
+		expectedMap["total"] = ex.Add(expected).StringFixed(2)
+		if sumDiff.GreaterThan(gstTolerance) {
+			return fail(CHKGSTArith,
+				fmt.Sprintf("total mismatch: ex-GST %s + GST %s = %s, stated total %s",
+					ex.StringFixed(2), stated.StringFixed(2), ex.Add(stated).StringFixed(2), total.StringFixed(2)),
+				computed, expectedMap)
+		}
 	}
 	return domain.CheckResult{CheckID: CHKGSTArith, Verdict: domain.VerdictPass, Computed: computed}
 }
@@ -170,10 +237,10 @@ func CheckGSTABN(ctx Context) domain.CheckResult {
 		return fail(CHKGSTABN, "ABN lookup error: "+err.Error(), map[string]any{"abn": abn}, nil)
 	}
 	computed := map[string]any{
-		"abn":             abn,
-		"active":          st.Active,
-		"gst_registered":  st.GSTRegistered,
-		"as_at":           asAt.Format("2006-01-02"),
+		"abn":            abn,
+		"active":         st.Active,
+		"gst_registered": st.GSTRegistered,
+		"as_at":          asAt.Format("2006-01-02"),
 	}
 	if !st.Active {
 		return fail(CHKGSTABN, "supplier ABN not active", computed, nil)
