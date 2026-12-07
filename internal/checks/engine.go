@@ -116,14 +116,14 @@ func CheckInv1000(inv domain.ExtractedInvoice) domain.CheckResult {
 		total = inv.LineAmountExGST.Add(inv.GSTAmount)
 	}
 	if total.LessThan(threshold) {
-		return pass(CHKInv1000, map[string]any{"total": total.String(), "threshold_applies": false})
+		return pass(CHKInv1000, map[string]any{"total": total.StringFixed(2), "threshold_applies": false})
 	}
 	if strings.TrimSpace(inv.BuyerName) == "" && !domain.ValidABN(inv.BuyerABN) {
-		return fail(CHKInv1000, "sale ≥ $1000 requires buyer name or ABN",
-			map[string]any{"total": total.String()},
+		return fail(CHKInv1000, "sale of $1,000 or more needs the buyer's name or ABN",
+			map[string]any{"total": total.StringFixed(2)},
 			map[string]any{"buyer_name_or_abn": "required"})
 	}
-	return pass(CHKInv1000, map[string]any{"total": total.String(), "threshold_applies": true})
+	return pass(CHKInv1000, map[string]any{"total": total.StringFixed(2), "threshold_applies": true})
 }
 
 // gstTolerance is the cent tolerance for mixed supplies and half-up rounding.
@@ -243,17 +243,22 @@ func CheckGSTABN(ctx Context) domain.CheckResult {
 		"as_at":          asAt.Format("2006-01-02"),
 	}
 	if !st.Active {
-		return fail(CHKGSTABN, "supplier ABN not active", computed, nil)
+		return fail(CHKGSTABN, "supplier ABN is not active", computed, nil)
 	}
-	if !st.GSTRegistered {
-		return fail(CHKGSTABN, "supplier not GST-registered at invoice date", computed, nil)
-	}
+	// Say when registration ended before the generic "not registered" line.
+	// The mirror clears GSTRegistered once the end date has passed, and still
+	// returns that date.
 	if st.GSTEffectiveTo != nil && asAt.After(*st.GSTEffectiveTo) {
-		return fail(CHKGSTABN, fmt.Sprintf("supplier GST registration ended %s", st.GSTEffectiveTo.Format("2006-01-02")),
-			computed, nil)
+		ended := st.GSTEffectiveTo.Format("2 January 2006")
+		computed["gst_effective_to"] = st.GSTEffectiveTo.Format("2006-01-02")
+		return fail(CHKGSTABN, "supplier GST registration ended "+ended, computed,
+			map[string]any{"gst_effective_to": st.GSTEffectiveTo.Format("2006-01-02")})
 	}
 	if st.GSTEffectiveFrom != nil && asAt.Before(*st.GSTEffectiveFrom) {
-		return fail(CHKGSTABN, "supplier GST registration not yet effective", computed, nil)
+		return fail(CHKGSTABN, "supplier GST registration was not yet effective on the invoice date", computed, nil)
+	}
+	if !st.GSTRegistered {
+		return fail(CHKGSTABN, "supplier was not GST-registered on the invoice date", computed, nil)
 	}
 	return domain.CheckResult{CheckID: CHKGSTABN, Verdict: domain.VerdictPass, Computed: computed}
 }
@@ -286,10 +291,10 @@ func CheckDupPayment(ctx Context) domain.CheckResult {
 		nearDate := absDays(issue, p.IssueDate) <= 5
 		if sameNum || nearDate {
 			return fail(CHKDupPayment,
-				fmt.Sprintf("duplicate payment suspected vs invoice %s on %s", p.InvoiceNumber, p.IssueDate.Format("2006-01-02")),
+				fmt.Sprintf("possible duplicate of invoice %s dated %s (same supplier and amount)", p.InvoiceNumber, p.IssueDate.Format("2 January 2006")),
 				map[string]any{
 					"supplier_abn": abn,
-					"amount":       amount.String(),
+					"amount":       amount.StringFixed(2),
 					"prior_number": p.InvoiceNumber,
 					"prior_date":   p.IssueDate.Format("2006-01-02"),
 				}, nil)

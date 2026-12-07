@@ -30,7 +30,7 @@ func TestClientsDoesNotPanicOnUnknownClient(t *testing.T) {
 	if !strings.Contains(rec.Body.String(), "Unknown client") {
 		t.Fatalf("body %s", rec.Body.String())
 	}
-	if !strings.Contains(rec.Body.String(), "Pilot Co") {
+	if !strings.Contains(rec.Body.String(), "Harbour") {
 		t.Fatalf("seeded clients missing: %s", rec.Body.String())
 	}
 }

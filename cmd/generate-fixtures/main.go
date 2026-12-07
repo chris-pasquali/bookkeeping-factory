@@ -14,11 +14,12 @@ func main() {
 	seed := flag.Int64("seed", 42, "RNG seed")
 	flag.Parse()
 
-	if err := synth.Generate(synth.Options{Count: *count, Seed: *seed, OutDir: *out}); err != nil {
+	n, err := synth.Generate(synth.Options{Count: *count, Seed: *seed, OutDir: *out})
+	if err != nil {
 		fmt.Fprintf(os.Stderr, "generate-fixtures: %v\n", err)
 		os.Exit(1)
 	}
-	fmt.Printf("wrote %d synthetic invoices to %s\n", *count, *out)
+	fmt.Printf("wrote %d synthetic invoices to %s\n", n, *out)
 
 	// Red-team TFN sample for gateway tests (text stand-in for PDF extract).
 	redteam := "fixtures/redteam/hidden-tfn.txt"

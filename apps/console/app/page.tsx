@@ -56,7 +56,7 @@ type Item = {
   decision_note?: string;
 };
 
-type Client = { id: string; name: string };
+type Client = { id: string; name: string; abn?: string };
 type Account = { code: string; name: string; allowed_tax_codes?: string[] };
 type Provenance = {
   record?: Record<string, unknown>;
@@ -79,6 +79,8 @@ type Draft = {
   account_code: string;
   tax_code: string;
 };
+
+type DecisionKind = "reject" | "defer" | "query";
 
 const API = process.env.NEXT_PUBLIC_FACTORY_API_URL || "http://127.0.0.1:8080";
 const API_TOKEN = process.env.NEXT_PUBLIC_FACTORY_API_TOKEN || "";
@@ -110,6 +112,86 @@ const STATUSES = [
   "awaiting_client",
 ];
 
+const STATUS_LABEL: Record<string, string> = {
+  all: "All statuses",
+  pending_review: "Pending review",
+  blocked: "Blocked",
+  staged: "Staged drafts",
+  rejected: "Rejected",
+  deferred: "Deferred",
+  awaiting_client: "Awaiting client",
+};
+
+const CHECK_LABEL: Record<string, string> = {
+  "CHK-INV-FIELDS": "Tax invoice fields",
+  "CHK-INV-1000": "Buyer identity ($1,000)",
+  "CHK-GST-ARITH": "GST arithmetic",
+  "CHK-GST-ABN": "Supplier GST registration",
+  "CHK-DUP-PAYMENT": "Duplicate payment",
+  "CHK-ACCT-VALID": "Account and tax code",
+};
+
+const FACT_LABEL: Record<string, string> = {
+  stated_gst: "Stated GST",
+  computed_gst: "Computed GST",
+  ex_gst: "Ex-GST",
+  total: "Total",
+  amount: "Amount",
+  diff: "GST difference",
+  sum_diff: "Ex-GST + GST vs total",
+  gst: "GST",
+  prior_number: "Earlier invoice",
+  prior_date: "Earlier date",
+  supplier_abn: "Supplier ABN",
+  abn: "ABN",
+  missing: "Missing",
+  allowed_tax_codes: "Allowed tax codes",
+  code: "Account",
+  gated: "Gated",
+  active: "ABN active",
+  gst_registered: "GST registered",
+  as_at: "As at",
+  basis: "Basis",
+  tax_code: "Tax code",
+  gst_effective_to: "GST registration ended",
+  buyer_name_or_abn: "Buyer",
+  threshold_applies: "Threshold applies",
+};
+
+const EVENT_LABEL: Record<string, string> = {
+  ingest_extract_checks: "Ingested, extracted, and checked",
+  recode: "Recoded and re-checked",
+  review_decision: "Review decision recorded",
+  stage_draft_bill: "Draft bill staged",
+  approve_rejected: "Approval refused",
+};
+
+const MONTHS = [
+  "january",
+  "february",
+  "march",
+  "april",
+  "may",
+  "june",
+  "july",
+  "august",
+  "september",
+  "october",
+  "november",
+  "december",
+];
+
+const MONEY_KEYS = new Set([
+  "stated_gst",
+  "computed_gst",
+  "ex_gst",
+  "total",
+  "amount",
+  "diff",
+  "sum_diff",
+  "gst",
+]);
+
 function failedChecks(item: Item): CheckResult[] {
   return (item.check_results ?? []).filter((c) => c.verdict === "FAIL");
 }
@@ -118,18 +200,164 @@ function isClean(item: Item): boolean {
   return item.status === "pending_review" && failedChecks(item).length === 0;
 }
 
+function isStaged(status: string): boolean {
+  return status === "staged" || status === "approved";
+}
+
+function checkLabel(id: string): string {
+  return CHECK_LABEL[id] ?? id;
+}
+
 function aud(raw: unknown): string {
   if (raw == null || raw === "") return "—";
-  const n = Number(raw);
+  const n = Number(String(raw).replace(/[^0-9.-]/g, ""));
   if (!Number.isFinite(n)) return String(raw);
   return new Intl.NumberFormat("en-AU", { style: "currency", currency: "AUD" }).format(n);
 }
 
-function facts(record: Record<string, unknown> | undefined): string {
-  if (!record) return "";
-  return Object.entries(record)
-    .map(([key, value]) => `${key}: ${typeof value === "string" ? value : JSON.stringify(value)}`)
-    .join(" · ");
+function digits(raw: string | undefined): string {
+  return (raw ?? "").replace(/\D/g, "");
+}
+
+function formatABN(raw: string | undefined): string {
+  const d = digits(raw);
+  if (d.length !== 11) return raw?.trim() || "—";
+  return `${d.slice(0, 2)} ${d.slice(2, 5)} ${d.slice(5, 8)} ${d.slice(8)}`;
+}
+
+function auDate(iso: string): string {
+  const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(iso.trim());
+  if (!m) return iso;
+  const d = new Date(Date.UTC(Number(m[1]), Number(m[2]) - 1, Number(m[3])));
+  return new Intl.DateTimeFormat("en-AU", {
+    day: "numeric",
+    month: "short",
+    year: "numeric",
+    timeZone: "UTC",
+  }).format(d);
+}
+
+function auDateTime(iso: string): string {
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return iso;
+  return new Intl.DateTimeFormat("en-AU", {
+    day: "numeric",
+    month: "short",
+    year: "numeric",
+    hour: "numeric",
+    minute: "2-digit",
+    timeZone: "Australia/Sydney",
+    timeZoneName: "short",
+  }).format(d);
+}
+
+function toISO(value: string): string {
+  const iso = /^(\d{4})-(\d{2})-(\d{2})/.exec(value.trim());
+  if (iso) return `${iso[1]}-${iso[2]}-${iso[3]}`;
+  const long = /^(\d{1,2}) ([A-Za-z]+) (\d{4})$/.exec(value.trim());
+  if (!long) return value.trim();
+  const month = MONTHS.indexOf(long[2].toLowerCase());
+  if (month < 0) return value.trim();
+  return `${long[3]}-${String(month + 1).padStart(2, "0")}-${String(Number(long[1])).padStart(2, "0")}`;
+}
+
+function sourceFacts(text: string): Record<string, string> {
+  const out: Record<string, string> = {};
+  for (const line of text.split("\n")) {
+    const cut = line.indexOf(":");
+    if (cut < 0) continue;
+    const key = line.slice(0, cut).trim().toLowerCase();
+    const value = line.slice(cut + 1).trim();
+    if (key) out[key] = value;
+  }
+  return out;
+}
+
+function pick(facts: Record<string, string>, keys: string[]): string | undefined {
+  for (const key of keys) {
+    const value = facts[key];
+    if (value != null && value !== "") return value;
+  }
+  return undefined;
+}
+
+function sameText(value: string, doc: string): boolean {
+  return value.trim().toLowerCase() === doc.trim().toLowerCase();
+}
+
+function sameABN(value: string, doc: string): boolean {
+  return digits(value) === digits(doc);
+}
+
+function sameDate(value: string, doc: string): boolean {
+  return toISO(value) === toISO(doc);
+}
+
+function sameMoney(value: string, doc: string): boolean {
+  const a = Number(value.replace(/[^0-9.-]/g, ""));
+  const b = Number(doc.replace(/[^0-9.-]/g, ""));
+  if (!Number.isFinite(a) || !Number.isFinite(b)) return value.trim() === doc.trim();
+  return Math.abs(a - b) < 0.001;
+}
+
+function cents(raw: string): number | null {
+  const t = raw.trim();
+  if (!/^\d+(\.\d{1,2})?$/.test(t)) return null;
+  const [dollars, frac = ""] = t.split(".");
+  return Number(dollars) * 100 + Number((frac + "00").slice(0, 2));
+}
+
+function expectedGST(ex: string, tax: string): string | null {
+  if (tax === "FRE" || tax === "BAS Excluded") return "0.00";
+  const value = cents(ex);
+  if (value == null) return null;
+  return (Math.round(value / 10) / 100).toFixed(2);
+}
+
+function formatFact(key: string, value: unknown): string {
+  if (Array.isArray(value)) return value.map((part) => String(part)).join(", ");
+  if (typeof value === "boolean") return value ? "yes" : "no";
+  const text = value == null ? "" : String(value);
+  if (MONEY_KEYS.has(key)) return aud(text);
+  if (/^\d{4}-\d{2}-\d{2}/.test(text)) return auDate(text);
+  if (key.includes("abn") && digits(text).length === 11) return formatABN(text);
+  return text;
+}
+
+function baseName(ref: string | undefined): string {
+  if (!ref) return "";
+  const parts = ref.split(/[/\\]/);
+  return parts[parts.length - 1] ?? ref;
+}
+
+function decisionLabel(kind: DecisionKind): string {
+  switch (kind) {
+    case "reject":
+      return "Rejected";
+    case "defer":
+      return "Deferred";
+    case "query":
+      return "Flagged for client";
+    default: {
+      const neverKind: never = kind;
+      return neverKind;
+    }
+  }
+}
+
+function statusFor(kind: DecisionKind): string {
+  switch (kind) {
+    case "reject":
+      return "rejected";
+    case "defer":
+      return "deferred";
+    case "query":
+      return "awaiting_client";
+    default: {
+      const neverKind: never = kind;
+      return neverKind;
+    }
+  }
 }
 
 function draftFrom(extraction: Extraction): Draft {
@@ -158,6 +386,25 @@ function typingTarget(target: EventTarget | null): boolean {
   );
 }
 
+function Fact(props: {
+  label: string;
+  display: string;
+  raw: string;
+  doc?: string;
+  same: (value: string, doc: string) => boolean;
+}) {
+  const mismatch = props.doc != null && props.doc !== "" && !props.same(props.raw, props.doc);
+  return (
+    <>
+      <dt>{props.label}</dt>
+      <dd className={mismatch ? "mismatch" : undefined}>
+        {props.display || "—"}
+        {mismatch ? <div className="doc">Document says {props.doc}</div> : null}
+      </dd>
+    </>
+  );
+}
+
 export default function ReviewPage() {
   const [items, setItems] = useState<Item[]>([]);
   const [clients, setClients] = useState<Client[]>([]);
@@ -165,16 +412,17 @@ export default function ReviewPage() {
   const [provenance, setProvenance] = useState<Provenance[]>([]);
   const [clientFilter, setClientFilter] = useState("all");
   const [statusFilter, setStatusFilter] = useState("all");
-  const [selected, setSelected] = useState(0);
+  const [selectedID, setSelectedID] = useState<string | null>(null);
   const [checked, setChecked] = useState<Record<string, boolean>>({});
   const [attest, setAttest] = useState(false);
   const [editing, setEditing] = useState(false);
   const [draft, setDraft] = useState<Draft>(draftFrom({}));
   const [reason, setReason] = useState("other");
   const [note, setNote] = useState("");
-  const [reviewer, setReviewer] = useState("operator");
+  const [reviewer, setReviewer] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [status, setStatus] = useState("");
+  const [now, setNow] = useState(() => Date.now());
   const openedAt = useRef<number>(Date.now());
   const accountRef = useRef<HTMLSelectElement>(null);
 
@@ -190,7 +438,7 @@ export default function ReviewPage() {
         const af = failedChecks(a).length ? 0 : 1;
         const bf = failedChecks(b).length ? 0 : 1;
         if (af !== bf) return af - bf;
-        return a.id.localeCompare(b.id);
+        return (a.extraction.issue_date ?? "").localeCompare(b.extraction.issue_date ?? "");
       });
       setItems(data);
       if (clientRes.ok) {
@@ -205,6 +453,11 @@ export default function ReviewPage() {
   useEffect(() => {
     void load();
   }, [load]);
+
+  useEffect(() => {
+    const timer = window.setInterval(() => setNow(Date.now()), 1000);
+    return () => window.clearInterval(timer);
+  }, []);
 
   const clientName = useCallback(
     (id: string) => clients.find((c) => c.id === id)?.name || "Unknown client",
@@ -221,14 +474,16 @@ export default function ReviewPage() {
     [items, clientFilter, statusFilter],
   );
 
-  useEffect(() => {
-    setSelected((s) => Math.min(s, Math.max(visible.length - 1, 0)));
-  }, [visible.length]);
-
-  const current = visible[selected];
+  const current = visible.find((it) => it.id === selectedID) ?? visible[0];
+  const cleanInView = visible.filter(isClean);
 
   useEffect(() => {
     openedAt.current = Date.now();
+  }, [current?.id]);
+
+  useEffect(() => {
+    const row = document.querySelector('.list li[aria-selected="true"]');
+    row?.scrollIntoView({ block: "nearest" });
   }, [current?.id]);
 
   useEffect(() => {
@@ -266,19 +521,27 @@ export default function ReviewPage() {
     await fetch(`${API}/api/items/${item.id}/timing`, {
       method: "POST",
       headers: apiHeaders(true),
-      body: JSON.stringify({ seconds, reviewer_id: reviewer }),
+      body: JSON.stringify({ seconds, reviewer_id: reviewer || "operator" }),
     });
   }, [reviewer]);
 
   const approve = useCallback(async () => {
-    if (!attest || selectedIds.length === 0 || !selectedClient) return;
+    if (!attest) {
+      setError("Tick the attestation before approving. You are confirming you reviewed the invoice on screen.");
+      return;
+    }
+    if (selectedIds.length === 0 || !selectedClient) {
+      setError("Select at least one pending invoice for a single client.");
+      return;
+    }
     if (current) await recordTiming(current);
+    const ids = selectedIds.slice();
     const res = await fetch(`${API}/api/approve`, {
       method: "POST",
       headers: apiHeaders(true),
       body: JSON.stringify({
         client_id: selectedClient,
-        item_ids: selectedIds,
+        item_ids: ids,
         approver_id: reviewer || "operator",
         note: note || "batch approve from console",
         attest: true,
@@ -288,10 +551,12 @@ export default function ReviewPage() {
       setError((await res.text()).trim());
       return;
     }
-    setStatus(`Approved ${selectedIds.length} item(s)`);
+    setStatus(`Staged ${ids.length} draft bill${ids.length === 1 ? "" : "s"}. Nothing was paid.`);
     setChecked({});
     setAttest(false);
     setError(null);
+    setStatusFilter("staged");
+    setSelectedID(ids[0] ?? null);
     await load();
   }, [attest, selectedIds, selectedClient, current, recordTiming, reviewer, note, load]);
 
@@ -305,7 +570,7 @@ export default function ReviewPage() {
       const active = Object.entries(prev).filter(([, v]) => v).map(([id]) => id);
       const other = items.find((it) => active.includes(it.id) && it.client_id !== item.client_id);
       if (other) {
-        setError("Select items for one client at a time");
+        setError("Select items for one client at a time.");
         return prev;
       }
       setError(null);
@@ -314,43 +579,64 @@ export default function ReviewPage() {
   }, [items]);
 
   const selectAllClean = useCallback(() => {
-    const clean = visible.filter(isClean);
-    if (clean.length === 0) {
-      setError("No clean items in this view");
+    if (cleanInView.length === 0) {
+      setError("No clean items in this view.");
       return;
     }
-    const clientID = clean[0].client_id;
-    if (clean.some((it) => it.client_id !== clientID)) {
-      setError("Choose one client before selecting all clean items");
+    const clientID = cleanInView[0].client_id;
+    if (cleanInView.some((it) => it.client_id !== clientID)) {
+      setError("Choose one client before selecting all clean items.");
       return;
     }
     const next: Record<string, boolean> = {};
-    for (const it of clean) next[it.id] = true;
+    for (const it of cleanInView) next[it.id] = true;
     setChecked(next);
     setError(null);
-    setStatus(`Selected ${clean.length} clean item(s) for ${clientName(clientID)}`);
-  }, [visible, clientName]);
+    setStatus(`Selected ${cleanInView.length} clean item${cleanInView.length === 1 ? "" : "s"} for ${clientName(clientID)}.`);
+  }, [cleanInView, clientName]);
 
-  const saveRecode = useCallback(async () => {
+  const applyPatch = useCallback(async (body: Draft & { reason: string; reviewer_id: string }, okMessage: string) => {
     if (!current) return;
     const res = await fetch(`${API}/api/items/${current.id}`, {
       method: "PATCH",
       headers: apiHeaders(true),
-      body: JSON.stringify({ ...draft, reason, reviewer_id: reviewer }),
+      body: JSON.stringify(body),
     });
     if (!res.ok) {
       setError((await res.text()).trim());
       return;
     }
-    setStatus("Saved and re-checked");
+    const saved = (await res.json()) as Item;
+    setStatus(saved.status === "pending_review" ? okMessage : "Re-checked. Still blocked — read the failed check.");
     setEditing(false);
     setError(null);
+    setSelectedID(saved.id);
+    setStatusFilter(saved.status);
     await load();
-  }, [current, draft, reason, reviewer, load]);
+  }, [current, load]);
 
-  const decide = useCallback(async (kind: "reject" | "defer" | "query") => {
+  const saveRecode = useCallback(async () => {
+    await applyPatch(
+      { ...draft, reason, reviewer_id: reviewer || "operator" },
+      "Saved. Re-check passed and the bill is ready to approve.",
+    );
+  }, [applyPatch, draft, reason, reviewer]);
+
+  const recheck = useCallback(async () => {
     if (!current) return;
-    if (current) await recordTiming(current);
+    await applyPatch(
+      { ...draftFrom(current.extraction), reason: reason || "other", reviewer_id: reviewer || "operator" },
+      "Re-check passed. Ready to approve.",
+    );
+  }, [applyPatch, current, reason, reviewer]);
+
+  const decide = useCallback(async (kind: DecisionKind) => {
+    if (!current) return;
+    if (isStaged(current.status)) {
+      setError("A staged draft stays a draft. This demo cannot pay or finalise it.");
+      return;
+    }
+    await recordTiming(current);
     const res = await fetch(`${API}/api/items/${current.id}/decision`, {
       method: "POST",
       headers: apiHeaders(true),
@@ -358,34 +644,40 @@ export default function ReviewPage() {
         decision: kind,
         reason,
         note,
-        reviewer_id: reviewer,
+        reviewer_id: reviewer || "operator",
       }),
     });
     if (!res.ok) {
       setError((await res.text()).trim());
       return;
     }
-    const label = kind === "reject" ? "Rejected" : kind === "defer" ? "Deferred" : "Flagged for client";
-    setStatus(label);
+    const saved = (await res.json()) as Item;
+    setStatus(`${decisionLabel(kind)} ${saved.extraction.invoice_number || saved.extraction.supplier_name || ""}`.trim());
     setError(null);
+    setSelectedID(saved.id);
+    setStatusFilter(statusFor(kind));
     await load();
   }, [current, reason, note, reviewer, recordTiming, load]);
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (typingTarget(e.target)) return;
+      const index = current ? visible.findIndex((it) => it.id === current.id) : 0;
       if (e.key === "j") {
-        setSelected((s) => Math.min(s + 1, Math.max(visible.length - 1, 0)));
+        const next = visible[Math.min(index + 1, Math.max(visible.length - 1, 0))];
+        if (next) setSelectedID(next.id);
       } else if (e.key === "k") {
-        setSelected((s) => Math.max(s - 1, 0));
+        const next = visible[Math.max(index - 1, 0)];
+        if (next) setSelectedID(next.id);
       } else if ((e.key === "x" || e.key === " ") && current) {
         e.preventDefault();
         toggleChecked(current, !checked[current.id]);
-      } else if (e.key === "e" && current) {
+      } else if (e.key === "e" && current && !isStaged(current.status)) {
         setEditing(true);
       } else if (e.key === "r" && current) {
         void decide("reject");
       } else if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) {
+        e.preventDefault();
         void approve();
       } else if (e.key === "Escape") {
         setChecked({});
@@ -395,12 +687,26 @@ export default function ReviewPage() {
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [visible.length, current, checked, toggleChecked, decide, approve]);
+  }, [visible, current, checked, toggleChecked, decide, approve]);
 
+  const doc = sourceFacts(current?.source_text ?? "");
   const accountName =
     accounts.find((a) => a.code === current?.extraction.account_code)?.name ?? "";
   const taxOptions = ["GST", "FRE", "BAS Excluded"];
   if (draft.tax_code && !taxOptions.includes(draft.tax_code)) taxOptions.push(draft.tax_code);
+  const gstHint = expectedGST(draft.line_amount_ex_gst, draft.tax_code);
+  const openSeconds = current ? Math.max(0, (now - openedAt.current) / 1000) : 0;
+  const clientRecord = clients.find((c) => c.id === current?.client_id);
+  const buyerMissing = current
+    ? !(current.extraction.buyer_name || "").trim() && digits(current.extraction.buyer_abn).length !== 11
+    : false;
+  const totalNumber = Number(current?.extraction.total_inc_gst ?? "");
+  const buyerOffClient = Boolean(
+    current &&
+      clientRecord?.abn &&
+      digits(current.extraction.buyer_abn).length === 11 &&
+      digits(current.extraction.buyer_abn) !== digits(clientRecord.abn),
+  );
 
   return (
     <div className="layout">
@@ -434,13 +740,13 @@ export default function ReviewPage() {
             >
               {STATUSES.map((s) => (
                 <option key={s} value={s}>
-                  {s === "all" ? "All statuses" : s.replaceAll("_", " ")}
+                  {STATUS_LABEL[s] ?? s}
                 </option>
               ))}
             </select>
           </label>
           <button type="button" data-testid="select-all-clean" onClick={selectAllClean}>
-            Select all clean
+            Select all clean ({cleanInView.length})
           </button>
         </div>
         {error && items.length > 0 && (
@@ -468,17 +774,17 @@ export default function ReviewPage() {
           <div className="empty">No items match this client and status.</div>
         )}
         <ul className="list" role="listbox" aria-label="Review items">
-          {visible.map((it, idx) => {
+          {visible.map((it) => {
             const failed = failedChecks(it);
             const selectable = it.status === "pending_review";
             return (
               <li
                 key={it.id}
                 role="option"
-                aria-selected={idx === selected}
-                onClick={() => setSelected(idx)}
+                aria-selected={it.id === current?.id}
+                onClick={() => setSelectedID(it.id)}
               >
-                <div>
+                <div className="row-title">
                   <input
                     type="checkbox"
                     checked={!!checked[it.id]}
@@ -486,19 +792,22 @@ export default function ReviewPage() {
                     onChange={(e) => toggleChecked(it, e.target.checked)}
                     onClick={(e) => e.stopPropagation()}
                     aria-label={`Select ${it.extraction.supplier_name || it.id}`}
-                  />{" "}
-                  {it.extraction.supplier_name || it.id}
+                  />
+                  <strong>{it.extraction.supplier_name || it.id}</strong>
+                </div>
+                <div className="meta">
+                  {it.extraction.invoice_number || "—"}
+                  {" · "}
+                  {it.extraction.issue_date ? auDate(it.extraction.issue_date) : "—"}
+                  {" · "}
+                  {aud(it.extraction.total_inc_gst)}
                 </div>
                 <div className="meta">
                   <span className={`badge ${failed.length ? "fail" : "pass"}`}>
-                    {failed.length ? `${failed.length} fail` : "pass"}
+                    {failed.length ? failed.map((c) => checkLabel(c.check_id)).join(", ") : "pass"}
                   </span>
-                  <span className="badge">{it.status.replaceAll("_", " ")}</span>
+                  <span className="badge">{STATUS_LABEL[it.status] ?? it.status}</span>
                   <span>{clientName(it.client_id)}</span>
-                  {" · "}
-                  {aud(it.extraction.total_inc_gst)}
-                  {" · conf "}
-                  {(it.confidence || 0).toFixed(2)}
                 </div>
               </li>
             );
@@ -506,10 +815,10 @@ export default function ReviewPage() {
         </ul>
       </section>
 
-      <section className="panel">
+      <section className="panel detail-panel">
         <h2>Item detail</h2>
         {!current ? (
-          <div className="empty">Select an item</div>
+          <div className="empty">{visible.length === 0 ? "Nothing in this view." : "Select an item"}</div>
         ) : (
           <div className="detail">
             <div className="actions">
@@ -519,13 +828,14 @@ export default function ReviewPage() {
                   checked={attest}
                   onChange={(e) => setAttest(e.target.checked)}
                 />
-                I attest I reviewed the rendered payload
+                I attest I reviewed the invoice on screen
               </label>
               <label>
                 Reviewer
                 <input
                   data-testid="reviewer"
                   value={reviewer}
+                  placeholder="Your name"
                   onChange={(e) => setReviewer(e.target.value)}
                 />
               </label>
@@ -541,9 +851,8 @@ export default function ReviewPage() {
                 Refresh
               </button>
               <span className="timing">
-                {current.review_seconds
-                  ? `last review ${current.review_seconds.toFixed(1)}s`
-                  : "timing from open→approve"}
+                open {openSeconds.toFixed(0)}s
+                {current.review_seconds ? ` · last review ${current.review_seconds.toFixed(1)}s` : ""}
               </span>
               {status && <span className="timing">{status}</span>}
             </div>
@@ -568,140 +877,37 @@ export default function ReviewPage() {
                   placeholder="Why this decision"
                 />
               </label>
-              <button type="button" data-testid="reject" onClick={() => void decide("reject")}>
+              <button type="button" data-testid="reject" disabled={isStaged(current.status)} onClick={() => void decide("reject")}>
                 Reject
               </button>
-              <button type="button" data-testid="defer" onClick={() => void decide("defer")}>
+              <button type="button" data-testid="defer" disabled={isStaged(current.status)} onClick={() => void decide("defer")}>
                 Defer
               </button>
-              <button type="button" data-testid="query" onClick={() => void decide("query")}>
+              <button type="button" data-testid="query" disabled={isStaged(current.status)} onClick={() => void decide("query")}>
                 Query client
               </button>
             </div>
 
             <div>
               <strong>
-                {clientName(current.client_id)} · {current.status.replaceAll("_", " ")}
+                {clientName(current.client_id)}
+                {clientRecord?.abn ? ` · ABN ${formatABN(clientRecord.abn)}` : ""} · {STATUS_LABEL[current.status] ?? current.status}
               </strong>
-              <div style={{ marginTop: "0.6rem" }}>
-                {(current.check_results ?? []).map((c) => (
-                  <div key={c.check_id} style={{ marginBottom: "0.45rem" }}>
-                    <span className={`badge ${c.verdict === "FAIL" ? "fail" : "pass"}`}>
-                      {c.check_id} {c.verdict}
-                    </span>
-                    {c.detail && <span className="meta"> {c.detail}</span>}
-                    {c.computed && <div className="meta">computed {facts(c.computed)}</div>}
-                    {c.expected && <div className="meta">expected {facts(c.expected)}</div>}
-                  </div>
-                ))}
-              </div>
-            </div>
-
-            <div data-testid="extraction-panel">
-              <div className="actions">
-                <strong>Invoice</strong>
-                {!editing && (
-                  <button type="button" data-testid="edit" onClick={() => setEditing(true)}>
-                    Edit / recode
-                  </button>
-                )}
-              </div>
-              {!editing ? (
-                <dl className="facts">
-                  <dt>Supplier</dt>
-                  <dd>{current.extraction.supplier_name || "—"}</dd>
-                  <dt>ABN</dt>
-                  <dd>{current.extraction.supplier_abn || "—"}</dd>
-                  <dt>Invoice</dt>
-                  <dd>{current.extraction.invoice_number || "—"}</dd>
-                  <dt>Date</dt>
-                  <dd>{current.extraction.issue_date || "—"}</dd>
-                  <dt>Description</dt>
-                  <dd>{current.extraction.description || "—"}</dd>
-                  <dt>Ex-GST</dt>
-                  <dd>{aud(current.extraction.line_amount_ex_gst)}</dd>
-                  <dt>GST</dt>
-                  <dd>{aud(current.extraction.gst_amount)}</dd>
-                  <dt>Total</dt>
-                  <dd>{aud(current.extraction.total_inc_gst)} AUD</dd>
-                  <dt>Account</dt>
-                  <dd>
-                    {current.extraction.account_code || "—"}
-                    {accountName ? ` ${accountName}` : ""}
-                  </dd>
-                  <dt>Tax code</dt>
-                  <dd>{current.extraction.tax_code || "—"}</dd>
-                  <dt>Buyer</dt>
-                  <dd>
-                    {current.extraction.buyer_name || "—"}
-                    {current.extraction.buyer_abn ? ` · ${current.extraction.buyer_abn}` : ""}
-                  </dd>
-                </dl>
-              ) : (
-                <div className="edit-grid">
-                  {(
-                    [
-                      ["supplier_name", "Supplier"],
-                      ["supplier_abn", "ABN"],
-                      ["invoice_number", "Invoice"],
-                      ["issue_date", "Date"],
-                      ["description", "Description"],
-                      ["line_amount_ex_gst", "Ex-GST"],
-                      ["gst_amount", "GST"],
-                      ["total_inc_gst", "Total"],
-                      ["buyer_name", "Buyer"],
-                      ["buyer_abn", "Buyer ABN"],
-                    ] as const
-                  ).map(([key, label]) => (
-                    <label key={key}>
-                      {label}
-                      <input
-                        value={draft[key]}
-                        onChange={(e) => setDraft((d) => ({ ...d, [key]: e.target.value }))}
-                      />
-                    </label>
-                  ))}
-                  <label>
-                    Account
-                    <select
-                      ref={accountRef}
-                      data-testid="account-code"
-                      value={draft.account_code}
-                      onChange={(e) => setDraft((d) => ({ ...d, account_code: e.target.value }))}
-                    >
-                      {draft.account_code &&
-                        !accounts.some((a) => a.code === draft.account_code) && (
-                          <option value={draft.account_code}>{draft.account_code}</option>
-                        )}
-                      {accounts.map((a) => (
-                        <option key={a.code} value={a.code}>
-                          {a.code} {a.name}
-                        </option>
-                      ))}
-                    </select>
-                  </label>
-                  <label>
-                    Tax code
-                    <select
-                      data-testid="tax-code"
-                      value={draft.tax_code}
-                      onChange={(e) => setDraft((d) => ({ ...d, tax_code: e.target.value }))}
-                    >
-                      {taxOptions.map((code) => (
-                        <option key={code} value={code}>
-                          {code}
-                        </option>
-                      ))}
-                    </select>
-                  </label>
-                  <div className="actions">
-                    <button type="button" className="primary" data-testid="save-recheck" onClick={() => void saveRecode()}>
-                      Save & re-check
-                    </button>
-                    <button type="button" onClick={() => setEditing(false)}>
-                      Cancel
-                    </button>
-                  </div>
+              <div className="meta">mock extract {(current.confidence || 0).toFixed(2)}</div>
+              {(current.decision_reason || current.decision_note) && (
+                <div className="meta">
+                  {current.decision_reason}
+                  {current.decision_note ? ` · ${current.decision_note}` : ""}
+                </div>
+              )}
+              {buyerMissing && totalNumber >= 1000 && (
+                <div className="warn" data-testid="buyer-warning">
+                  Total is {aud(current.extraction.total_inc_gst)} and both the buyer name and ABN are missing.
+                </div>
+              )}
+              {buyerOffClient && (
+                <div className="warn" data-testid="buyer-warning">
+                  Buyer ABN does not match {clientName(current.client_id)}.
                 </div>
               )}
             </div>
@@ -709,31 +915,180 @@ export default function ReviewPage() {
             <div data-testid="staged-bill">
               <strong>Staged bill</strong>
               {current.staged_bill ? (
-                <dl className="facts">
-                  <dt>Status</dt>
-                  <dd>{current.staged_bill.status || "DRAFT"}</dd>
-                  <dt>Ledger id</dt>
-                  <dd>{current.staged_ledger_id}</dd>
-                  <dt>Contact</dt>
-                  <dd>{current.staged_bill.contact_name}</dd>
-                  <dt>Invoice</dt>
-                  <dd>{current.staged_bill.invoice_number}</dd>
-                  <dt>Date</dt>
-                  <dd>{current.staged_bill.date}</dd>
-                  <dt>Ex-GST</dt>
-                  <dd>{aud(current.staged_bill.line_amount)}</dd>
-                  <dt>GST</dt>
-                  <dd>{aud(current.staged_bill.gst_amount)}</dd>
-                  <dt>Total</dt>
-                  <dd>{aud(current.staged_bill.total)}</dd>
-                  <dt>Account</dt>
-                  <dd>
-                    {current.staged_bill.account_code} · {current.staged_bill.tax_type}
-                  </dd>
-                </dl>
+                <div className="draft-note">
+                  <div>Draft only. This demo cannot lodge, pay, or finalise a bill.</div>
+                  <dl className="facts">
+                    <dt>Status</dt>
+                    <dd>{current.staged_bill.status || "DRAFT"}</dd>
+                    <dt>Ledger id</dt>
+                    <dd>{current.staged_ledger_id}</dd>
+                    <dt>Contact</dt>
+                    <dd>{current.staged_bill.contact_name}</dd>
+                    <dt>Invoice</dt>
+                    <dd>{current.staged_bill.invoice_number}</dd>
+                    <dt>Date</dt>
+                    <dd>{current.staged_bill.date ? auDate(current.staged_bill.date) : "—"}</dd>
+                    <dt>Ex-GST</dt>
+                    <dd>{aud(current.staged_bill.line_amount)}</dd>
+                    <dt>GST</dt>
+                    <dd>{aud(current.staged_bill.gst_amount)}</dd>
+                    <dt>Total</dt>
+                    <dd>{aud(current.staged_bill.total)}</dd>
+                    <dt>Account</dt>
+                    <dd>
+                      {current.staged_bill.account_code} · {current.staged_bill.tax_type}
+                    </dd>
+                  </dl>
+                </div>
               ) : (
-                <div className="meta">Not staged. Approval creates a DRAFT bill only.</div>
+                <div className="meta">Not staged. Approval creates a draft bill only.</div>
               )}
+            </div>
+
+            <div data-testid="check-fail">
+              {failedChecks(current).length === 0 ? (
+                <div className="meta">All six checks passed.</div>
+              ) : (
+                failedChecks(current).map((c) => (
+                  <div key={c.check_id} className="check bad">
+                    <div className="title">{checkLabel(c.check_id)}</div>
+                    <div className="meta">{c.check_id}</div>
+                    {c.detail && <div>{c.detail}</div>}
+                    <dl className="facts">
+                      {Object.entries(c.computed ?? {}).map(([key, value]) => (
+                        <FragmentRow key={`c-${key}`} k={key} value={value} />
+                      ))}
+                      {Object.entries(c.expected ?? {}).map(([key, value]) => (
+                        <FragmentRow key={`e-${key}`} k={key} value={value} expected />
+                      ))}
+                    </dl>
+                  </div>
+                ))
+              )}
+              <details className="passes">
+                <summary>
+                  {(current.check_results ?? []).filter((c) => c.verdict !== "FAIL").length} checks passed
+                </summary>
+                <ul>
+                  {(current.check_results ?? [])
+                    .filter((c) => c.verdict !== "FAIL")
+                    .map((c) => (
+                      <li key={c.check_id}>
+                        {checkLabel(c.check_id)} <span className="meta">{c.check_id}</span>
+                      </li>
+                    ))}
+                </ul>
+              </details>
+            </div>
+
+            <div className="compare" data-testid="extraction-panel">
+              <div>
+                <div className="actions">
+                  <strong>Extracted fields</strong>
+                  {!editing && !isStaged(current.status) && (
+                    <button type="button" data-testid="edit" onClick={() => setEditing(true)}>
+                      Edit / recode
+                    </button>
+                  )}
+                  {!editing && !isStaged(current.status) && current.status !== "pending_review" && (
+                    <button type="button" data-testid="recheck" onClick={() => void recheck()}>
+                      Re-check
+                    </button>
+                  )}
+                </div>
+                {!editing ? (
+                  <dl className="facts">
+                    <Fact label="Supplier" display={current.extraction.supplier_name || "—"} raw={current.extraction.supplier_name || ""} doc={pick(doc, ["supplier", "supplier_name"])} same={sameText} />
+                    <Fact label="ABN" display={formatABN(current.extraction.supplier_abn)} raw={current.extraction.supplier_abn || ""} doc={pick(doc, ["abn", "supplier_abn"])} same={sameABN} />
+                    <Fact label="Invoice" display={current.extraction.invoice_number || "—"} raw={current.extraction.invoice_number || ""} doc={pick(doc, ["invoice", "invoice_number"])} same={sameText} />
+                    <Fact label="Date" display={current.extraction.issue_date ? auDate(current.extraction.issue_date) : "—"} raw={current.extraction.issue_date || ""} doc={pick(doc, ["date", "issue_date"])} same={sameDate} />
+                    <Fact label="Description" display={current.extraction.description || "—"} raw={current.extraction.description || ""} doc={pick(doc, ["description"])} same={sameText} />
+                    <Fact label="Ex-GST" display={aud(current.extraction.line_amount_ex_gst)} raw={current.extraction.line_amount_ex_gst || ""} doc={pick(doc, ["ex-gst", "ex_gst", "ex gst"])} same={sameMoney} />
+                    <Fact label="GST" display={aud(current.extraction.gst_amount)} raw={current.extraction.gst_amount || ""} doc={pick(doc, ["gst", "gst_amount"])} same={sameMoney} />
+                    <Fact label="Total" display={aud(current.extraction.total_inc_gst)} raw={current.extraction.total_inc_gst || ""} doc={pick(doc, ["total", "total_inc_gst"])} same={sameMoney} />
+                    <Fact label="Account" display={`${current.extraction.account_code || "—"}${accountName ? ` ${accountName}` : ""}`} raw={current.extraction.account_code || ""} doc={pick(doc, ["account", "account_code"])} same={sameText} />
+                    <Fact label="Tax code" display={current.extraction.tax_code || "—"} raw={current.extraction.tax_code || ""} doc={pick(doc, ["tax code", "tax_code"])} same={sameText} />
+                    <Fact label="Buyer" display={current.extraction.buyer_name || "—"} raw={current.extraction.buyer_name || ""} doc={pick(doc, ["buyer", "buyer_name"])} same={sameText} />
+                    <Fact label="Buyer ABN" display={formatABN(current.extraction.buyer_abn)} raw={current.extraction.buyer_abn || ""} doc={pick(doc, ["buyer abn", "buyer_abn"])} same={sameABN} />
+                  </dl>
+                ) : (
+                  <div className="edit-grid">
+                    {(
+                      [
+                        ["supplier_name", "Supplier"],
+                        ["supplier_abn", "ABN"],
+                        ["invoice_number", "Invoice"],
+                        ["issue_date", "Date"],
+                        ["description", "Description"],
+                        ["line_amount_ex_gst", "Ex-GST"],
+                        ["gst_amount", "GST"],
+                        ["total_inc_gst", "Total"],
+                        ["buyer_name", "Buyer"],
+                        ["buyer_abn", "Buyer ABN"],
+                      ] as const
+                    ).map(([key, label]) => (
+                      <label key={key}>
+                        {label}
+                        <input
+                          value={draft[key]}
+                          onChange={(e) => setDraft((d) => ({ ...d, [key]: e.target.value }))}
+                        />
+                      </label>
+                    ))}
+                    <label>
+                      Account
+                      <select
+                        ref={accountRef}
+                        data-testid="account-code"
+                        value={draft.account_code}
+                        onChange={(e) => setDraft((d) => ({ ...d, account_code: e.target.value }))}
+                      >
+                        {draft.account_code && !accounts.some((a) => a.code === draft.account_code) && (
+                          <option value={draft.account_code}>{draft.account_code}</option>
+                        )}
+                        {accounts.map((a) => (
+                          <option key={a.code} value={a.code}>
+                            {a.code} {a.name}
+                          </option>
+                        ))}
+                      </select>
+                    </label>
+                    <label>
+                      Tax code
+                      <select
+                        data-testid="tax-code"
+                        value={draft.tax_code}
+                        onChange={(e) => setDraft((d) => ({ ...d, tax_code: e.target.value }))}
+                      >
+                        {taxOptions.map((code) => (
+                          <option key={code} value={code}>
+                            {code}
+                          </option>
+                        ))}
+                      </select>
+                    </label>
+                    {gstHint && (
+                      <div className="meta" data-testid="gst-hint">
+                        Checks Engine expects GST {aud(gstHint)}
+                        {draft.tax_code === "GST" ? " (10% of ex-GST)" : ` for tax code ${draft.tax_code}`}.
+                      </div>
+                    )}
+                    <div className="actions">
+                      <button type="button" className="primary" data-testid="save-recheck" onClick={() => void saveRecode()}>
+                        Save & re-check
+                      </button>
+                      <button type="button" onClick={() => setEditing(false)}>
+                        Cancel
+                      </button>
+                    </div>
+                  </div>
+                )}
+              </div>
+              <div>
+                <strong>Source document</strong>
+                <div className="meta">{baseName(current.source_ref)}</div>
+                <pre className="paper" data-testid="source-doc">{current.source_text || "(no text)"}</pre>
+              </div>
             </div>
 
             <div data-testid="audit-trail">
@@ -742,27 +1097,42 @@ export default function ReviewPage() {
                 <div className="meta">No provenance recorded for this item.</div>
               ) : (
                 <ol className="trail">
-                  {provenance.map((row, idx) => (
-                    <li key={`${row.hash ?? idx}`}>
-                      <div>{String(row.record?.event ?? "event")}</div>
-                      <div className="meta">
-                        {row.created_at ? new Date(row.created_at).toLocaleString("en-AU") : ""}
-                        {row.hash ? ` · ${row.hash.slice(0, 12)}` : ""}
-                      </div>
-                    </li>
-                  ))}
+                  {provenance.map((row, idx) => {
+                    const event = String(row.record?.event ?? "event");
+                    const extra = [row.record?.decision, row.record?.reason, row.record?.note, row.record?.status]
+                      .filter((part) => typeof part === "string" && part !== "")
+                      .join(" · ");
+                    return (
+                      <li key={`${row.hash ?? idx}`}>
+                        <div>{EVENT_LABEL[event] ?? event}</div>
+                        {extra && <div className="meta">{extra}</div>}
+                        <div className="meta">
+                          {row.created_at ? auDateTime(row.created_at) : ""}
+                          {row.hash ? ` · ${row.hash.slice(0, 12)}` : ""}
+                        </div>
+                      </li>
+                    );
+                  })}
                 </ol>
               )}
             </div>
 
-            <div>
-              <strong>Source</strong>
-              <div className="meta">{current.source_ref}</div>
-              <pre>{current.source_text || "(no text)"}</pre>
-            </div>
+            <p className="footer-note">
+              The queue lives in memory on this API. Restarting <code>make demo</code> reloads the
+              sample and drops these decisions. Draft bills are not sent to Xero.
+            </p>
           </div>
         )}
       </section>
     </div>
+  );
+}
+
+function FragmentRow({ k, value, expected }: { k: string; value: unknown; expected?: boolean }) {
+  return (
+    <>
+      <dt>{expected ? `Expected ${FACT_LABEL[k] ?? k}` : FACT_LABEL[k] ?? k}</dt>
+      <dd>{formatFact(k, value)}</dd>
+    </>
   );
 }

@@ -48,16 +48,22 @@ func NewMemory() *Memory {
 }
 
 func (m *Memory) seedDefaults() {
+	// These three ids are the synthetic demo firm. internal/synth uses the same ids.
 	tenant := "01JBKFAC000000000000000001"
 	c1 := "01JBKFAC000000000000000101"
 	c2 := "01JBKFAC000000000000000102"
+	c3 := "01JBKFAC000000000000000103"
 	m.clients[c1] = domain.Client{
-		ID: c1, TenantID: tenant, Name: "Pilot Co Pty Ltd", ABN: "33102417032",
+		ID: c1, TenantID: tenant, Name: "Harbour & Co Consulting Pty Ltd", ABN: "33102417032",
 		EntityType: "company", GSTRegistered: true, ConsentRevID: "consent-1", Status: "active",
 	}
 	m.clients[c2] = domain.Client{
-		ID: c2, TenantID: tenant, Name: "Second Entity Pty Ltd", ABN: "51824753556",
+		ID: c2, TenantID: tenant, Name: "Redgum Hospitality Pty Ltd", ABN: "45678912371",
 		EntityType: "company", GSTRegistered: true, ConsentRevID: "consent-2", Status: "active",
+	}
+	m.clients[c3] = domain.Client{
+		ID: c3, TenantID: tenant, Name: "Banksia Family Law Pty Ltd", ABN: "30111222361",
+		EntityType: "company", GSTRegistered: true, ConsentRevID: "consent-3", Status: "active",
 	}
 	now := time.Now().UTC()
 	m.consents["consent-1"] = domain.ConsentRev{
@@ -65,18 +71,51 @@ func (m *Memory) seedDefaults() {
 		Providers: []string{"local-ollama", "au-cloud"}, Jurisdictions: []string{"au", "local"},
 		SignedBy: "Chris", SignedAt: now, ExpiresAt: now.Add(365 * 24 * time.Hour),
 	}
+	// Client 2 stays on the local model only. That restriction is enforced when
+	// a cloud provider is actually called; the demo extractor does not call one.
 	m.consents["consent-2"] = domain.ConsentRev{
 		ID: "consent-2", ClientID: c2,
 		Providers: []string{"local-ollama"}, Jurisdictions: []string{"local"},
 		SignedBy: "Chris", SignedAt: now, ExpiresAt: now.Add(365 * 24 * time.Hour),
 	}
-	for _, cid := range []string{c1, c2} {
-		m.accounts[cid] = map[string]domain.Account{
-			"400": {Code: "400", Name: "Advertising", Active: true, AllowedTaxCodes: []string{"GST", "FRE", "BAS Excluded"}},
-			"420": {Code: "420", Name: "Consulting", Active: true, AllowedTaxCodes: []string{"GST", "FRE", "BAS Excluded"}},
-			"453": {Code: "453", Name: "Office Expenses", Active: true, AllowedTaxCodes: []string{"GST", "FRE", "BAS Excluded"}},
-			"999": {Code: "999", Name: "Suspense", Active: true, Gated: true, AllowedTaxCodes: []string{"GST"}},
-		}
+	m.consents["consent-3"] = domain.ConsentRev{
+		ID: "consent-3", ClientID: c3,
+		Providers: []string{"local-ollama", "au-cloud"}, Jurisdictions: []string{"au", "local"},
+		SignedBy: "Chris", SignedAt: now, ExpiresAt: now.Add(365 * 24 * time.Hour),
+	}
+	for _, cid := range []string{c1, c2, c3} {
+		m.accounts[cid] = demoChart()
+	}
+}
+
+// demoChart is a short Xero-style AU expense chart. 999 is gated so a bill
+// coded to suspense cannot be approved until someone recodes it.
+func demoChart() map[string]domain.Account {
+	ordinary := []string{"GST", "FRE", "BAS Excluded"}
+	row := func(code, name string, gated bool, tax []string) domain.Account {
+		return domain.Account{Code: code, Name: name, Active: true, Gated: gated, AllowedTaxCodes: tax}
+	}
+	return map[string]domain.Account{
+		"310": row("310", "Cost of Goods Sold", false, []string{"GST", "FRE"}),
+		"400": row("400", "Advertising", false, ordinary),
+		"404": row("404", "Bank Fees", false, ordinary),
+		"408": row("408", "Cleaning", false, ordinary),
+		"412": row("412", "Consulting & Accounting", false, ordinary),
+		"420": row("420", "Entertainment", false, ordinary),
+		"425": row("425", "Freight & Courier", false, ordinary),
+		"429": row("429", "General Expenses", false, ordinary),
+		"433": row("433", "Insurance", false, ordinary),
+		"441": row("441", "Legal expenses", false, ordinary),
+		"445": row("445", "Light, Power, Heating", false, ordinary),
+		"449": row("449", "Motor Vehicle Expenses", false, ordinary),
+		"453": row("453", "Office Expenses", false, ordinary),
+		"461": row("461", "Printing & Stationery", false, ordinary),
+		"469": row("469", "Rent", false, ordinary),
+		"473": row("473", "Repairs and Maintenance", false, ordinary),
+		"485": row("485", "Subscriptions", false, ordinary),
+		"489": row("489", "Telephone & Internet", false, ordinary),
+		"493": row("493", "Travel - National", false, ordinary),
+		"999": row("999", "Suspense", true, []string{"GST"}),
 	}
 }
 
