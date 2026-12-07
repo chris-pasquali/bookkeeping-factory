@@ -51,7 +51,9 @@ make run-console # Operator Console on :3000
 | Local + AU cloud model keys | `LOCAL_LLM_*` / `AU_CLOUD_LLM_*` |
 | Design & compliance | `docs/bookkeeping-factory/` |
 
-Until credentials are set, fake Xero and ABN mirror connectors run end-to-end on fixtures.
+Until credentials are set, fake Xero, the ABN mirror, the mock extractor, and a disabled OCR path run end-to-end on fixtures. The API keeps using the in-memory store unless `FACTORY_STORE=postgres`. Set `FACTORY_API_TOKEN` (and the same value as `NEXT_PUBLIC_FACTORY_API_TOKEN` for the console) to require a bearer token; while it is empty, local review stays open. `POST /api/ingest` only reads files inside `FACTORY_INBOX_DIR`.
+
+`factory disclose` writes [`docs/app-1.7-disclosure.md`](docs/app-1.7-disclosure.md) from the case types the program actually runs. No decision is made solely by the program. The named registered agent is reported as not yet appointed until `REGISTERED_AGENT_NAME` is set.
 
 ## Layout
 
@@ -79,3 +81,4 @@ docs/                  Copied design + build plan
 - [`docs/bookkeeping-factory/design.md`](docs/bookkeeping-factory/design.md)
 - [`docs/bookkeeping-factory/australian-compliance.md`](docs/bookkeeping-factory/australian-compliance.md)
 - [`docs/bookkeeping-factory/open-questions.md`](docs/bookkeeping-factory/open-questions.md)
+- [`docs/app-1.7-disclosure.md`](docs/app-1.7-disclosure.md)

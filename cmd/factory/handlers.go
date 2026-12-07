@@ -1,12 +1,14 @@
 package main
 
 import (
+	"encoding/base64"
 	"encoding/json"
 	"net/http"
 	"strings"
 
 	"github.com/chris-pasquali/bookkeeping-factory/internal/domain"
 	"github.com/chris-pasquali/bookkeeping-factory/internal/extract"
+	"github.com/chris-pasquali/bookkeeping-factory/internal/intake"
 	"github.com/chris-pasquali/bookkeeping-factory/internal/pipeline"
 	"github.com/oklog/ulid/v2"
 )
@@ -102,10 +104,7 @@ func (s *server) handleTiming(w http.ResponseWriter, r *http.Request, itemID str
 		http.Error(w, err.Error(), http.StatusBadRequest)
 		return
 	}
-	if body.ReviewerID == "" {
-		body.ReviewerID = "operator"
-	}
-	if err := s.ap.SimulateReviewTiming(itemID, body.ReviewerID, body.Seconds); err != nil {
+	if err := s.ap.SimulateReviewTiming(itemID, s.reviewer(body.ReviewerID), body.Seconds); err != nil {
 		http.Error(w, err.Error(), http.StatusNotFound)
 		return
 	}
@@ -118,6 +117,7 @@ func (s *server) handleRecode(w http.ResponseWriter, r *http.Request, itemID str
 		http.Error(w, err.Error(), http.StatusBadRequest)
 		return
 	}
+	edit.ReviewerID = s.reviewer(edit.ReviewerID)
 	item, err := s.ap.Recode(r.Context(), itemID, edit)
 	if err != nil {
 		writeErr(w, err)
@@ -132,6 +132,7 @@ func (s *server) handleDecision(w http.ResponseWriter, r *http.Request, itemID s
 		http.Error(w, err.Error(), http.StatusBadRequest)
 		return
 	}
+	decision.ReviewerID = s.reviewer(decision.ReviewerID)
 	item, err := s.ap.Decide(r.Context(), itemID, decision)
 	if err != nil {
 		writeErr(w, err)
@@ -160,10 +161,7 @@ func (s *server) handleApprove(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "attest=true required", http.StatusBadRequest)
 		return
 	}
-	if body.ApproverID == "" {
-		body.ApproverID = "operator"
-	}
-	approval, err := s.ap.BatchApprove(r.Context(), body.ClientID, body.ApproverID, body.ItemIDs, body.Note)
+	approval, err := s.ap.BatchApprove(r.Context(), body.ClientID, s.reviewer(body.ApproverID), body.ItemIDs, body.Note)
 	if err != nil {
 		writeErr(w, err)
 		return
@@ -177,10 +175,11 @@ func (s *server) handleIngest(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var body struct {
-		ClientID string `json:"client_id"`
-		CaseID   string `json:"case_id"`
-		Path     string `json:"path"`
-		Text     string `json:"text"`
+		ClientID      string `json:"client_id"`
+		CaseID        string `json:"case_id"`
+		Path          string `json:"path"`
+		Text          string `json:"text"`
+		ContentBase64 string `json:"content_base64"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
 		http.Error(w, err.Error(), http.StatusBadRequest)
@@ -193,18 +192,34 @@ func (s *server) handleIngest(w http.ResponseWriter, r *http.Request) {
 	if body.CaseID == "" {
 		body.CaseID = ulid.Make().String()
 	}
-	if body.Text == "" && body.Path != "" {
-		b, err := readIngestPath(body.Path)
+	var raw []byte
+	switch {
+	case strings.TrimSpace(body.ContentBase64) != "":
+		decoded, err := base64.StdEncoding.DecodeString(body.ContentBase64)
+		if err != nil {
+			http.Error(w, "content_base64 is not valid base64", http.StatusBadRequest)
+			return
+		}
+		raw = decoded
+	case body.Text == "" && body.Path != "":
+		b, err := readIngestPath(s.inboxDir, body.Path)
 		if err != nil {
 			http.Error(w, err.Error(), http.StatusBadRequest)
 			return
 		}
-		body.Text = string(b)
+		raw = b
+	default:
+		raw = []byte(body.Text)
+	}
+	text, err := intake.Recognize(r.Context(), s.ocr, body.Path, raw)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
 	}
 	item, err := s.ap.IngestDocument(r.Context(), body.ClientID, body.CaseID, extract.Document{
 		ClientID: body.ClientID,
 		Path:     body.Path,
-		Text:     body.Text,
+		Text:     text,
 	})
 	if err != nil {
 		writeErr(w, err)

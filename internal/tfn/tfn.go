@@ -3,33 +3,73 @@ package tfn
 import (
 	"crypto/aes"
 	"crypto/cipher"
+	"crypto/hmac"
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
 	"io"
 	"regexp"
+	"sort"
 	"strconv"
 	"strings"
 	"sync"
+	"time"
 	"unicode"
+	"unicode/utf8"
 )
 
-// TokenPrefix marks opaque TFN tokens in working stores.
-const TokenPrefix = "tfn:"
+// Token prefixes for opaque secrets. The value after the colon is a keyed HMAC,
+// not a hash of the plaintext, so it cannot be reversed by enumerating TFNs.
+const (
+	TokenPrefix = "tfn:"
+	BSBPrefix   = "bsb:"
+	AcctPrefix  = "acct:"
+)
 
-// digitRun matches a run of digits that may include spaces/hyphens as separators.
-// We only accept runs that normalise to exactly 8 or 9 digits (ATO TFN length).
-// Sliding windows over longer runs (ABNs, phones, amounts) are intentionally not TFNs.
-var digitRun = regexp.MustCompile(`\d(?:[\d\s\-]{6,18})\d`)
+// Separators that appear in real invoices and PDF text. Newlines are absent on
+// purpose: a digit run must not cross a line break.
+const tfnSep = "[ \u00a0\\-.\u2013\u2014/]*"
 
-// Vault holds plaintext TFNs encrypted at rest (in-memory for Phase 0 tests;
-// production uses the tfn_vault table + KMS).
+// tfnCandidate matches 8–11 digits with those separators. Longer runs (ABNs)
+// are consumed whole and then rejected, so a 9-digit window is never sliced
+// out of an 11-digit ABN.
+var tfnCandidate = regexp.MustCompile(`\d(?:` + tfnSep + `\d){7,10}`)
+
+var bsbLabeled = regexp.MustCompile(`(?i)\b(?:bsb|b\.s\.b\.)\b[:\s]*(\d{3}[\s\-]\d{3}|\d{6})\b`)
+var acctLabeled = regexp.MustCompile(`(?i)\b(?:bank account|account(?:\s+(?:no|number))?|a/c|acc)\b[:\s#]*(\d(?:[\d\s\-]{4,12})\d)\b`)
+
+var isoDate = regexp.MustCompile(`^\d{4}-\d{2}-\d{2}$`)
+var auDate = regexp.MustCompile(`^\d{2}[./\-]\d{2}[./\-]\d{4}$`)
+var tokenRE = regexp.MustCompile(`(?:tfn|bsb|acct):[a-f0-9]+`)
+
+// Access is one reveal or store of a vaulted secret.
+type Access struct {
+	Token    string
+	Kind     string
+	Accessor string
+	Purpose  string
+	At       time.Time
+}
+
+// AccessSink persists vault access. Nil means the in-memory log only.
+type AccessSink interface {
+	RecordSensitiveAccess(token, accessor, purpose string) error
+}
+
+// CipherStore persists the encrypted secret so a later process can reveal it.
+type CipherStore interface {
+	StoreCiphertext(token string, ciphertext []byte, keyID string) error
+}
+
+// Vault holds secrets encrypted at rest. Tokens are HMAC-SHA256 under the vault key.
 type Vault struct {
 	mu      sync.RWMutex
-	entries map[string][]byte // token -> ciphertext
+	entries map[string][]byte
+	access  []Access
 	key     []byte
 	keyID   string
+	sink    AccessSink
 }
 
 func NewVault(keyMaterial string) *Vault {
@@ -37,25 +77,51 @@ func NewVault(keyMaterial string) *Vault {
 	return &Vault{
 		entries: map[string][]byte{},
 		key:     sum[:],
-		keyID:   "local-sha256",
+		keyID:   "local-hmac-sha256",
 	}
 }
 
 func (v *Vault) KeyID() string { return v.keyID }
 
-func (v *Vault) Put(plaintext string) (token string, err error) {
+func (v *Vault) SetAccessSink(sink AccessSink) {
+	v.mu.Lock()
+	v.sink = sink
+	v.mu.Unlock()
+}
+
+// Put stores plaintext under a keyed token. kind is "tfn", "bsb", or "acct".
+func (v *Vault) Put(kind, plaintext string) (string, error) {
+	if kind != "tfn" && kind != "bsb" && kind != "acct" {
+		return "", fmt.Errorf("tfn: unknown secret kind %q", kind)
+	}
 	ct, err := v.encrypt([]byte(plaintext))
 	if err != nil {
 		return "", err
 	}
-	token = TokenPrefix + shortHash(plaintext)
+	token := v.tokenFor(kind, plaintext)
 	v.mu.Lock()
 	v.entries[token] = ct
+	sink := v.sink
+	keyID := v.keyID
 	v.mu.Unlock()
+	if cs, ok := sink.(CipherStore); ok {
+		if err := cs.StoreCiphertext(token, ct, keyID); err != nil {
+			return "", err
+		}
+	}
+	v.record(token, kind, "system", "store")
 	return token, nil
 }
 
-func (v *Vault) Get(token string) (string, bool) {
+// Import installs ciphertext that was stored earlier. It does not write an access log.
+func (v *Vault) Import(token string, ciphertext []byte) {
+	v.mu.Lock()
+	v.entries[token] = append([]byte(nil), ciphertext...)
+	v.mu.Unlock()
+}
+
+// Reveal decrypts a token and writes an access-log entry.
+func (v *Vault) Reveal(token, accessor, purpose string) (string, bool) {
 	v.mu.RLock()
 	ct, ok := v.entries[token]
 	v.mu.RUnlock()
@@ -66,7 +132,33 @@ func (v *Vault) Get(token string) (string, bool) {
 	if err != nil {
 		return "", false
 	}
+	kind := "tfn"
+	switch {
+	case strings.HasPrefix(token, BSBPrefix):
+		kind = "bsb"
+	case strings.HasPrefix(token, AcctPrefix):
+		kind = "acct"
+	}
+	if accessor == "" {
+		accessor = "system"
+	}
+	if purpose == "" {
+		purpose = "reveal"
+	}
+	v.record(token, kind, accessor, purpose)
 	return string(pt), true
+}
+
+func (v *Vault) Get(token string) (string, bool) {
+	return v.Reveal(token, "system", "reveal")
+}
+
+func (v *Vault) AccessLog() []Access {
+	v.mu.RLock()
+	defer v.mu.RUnlock()
+	out := make([]Access, len(v.access))
+	copy(out, v.access)
+	return out
 }
 
 func (v *Vault) Tokens() []string {
@@ -76,7 +168,35 @@ func (v *Vault) Tokens() []string {
 	for t := range v.entries {
 		out = append(out, t)
 	}
+	sort.Strings(out)
 	return out
+}
+
+func (v *Vault) record(token, kind, accessor, purpose string) {
+	entry := Access{Token: token, Kind: kind, Accessor: accessor, Purpose: purpose, At: time.Now().UTC()}
+	v.mu.Lock()
+	v.access = append(v.access, entry)
+	sink := v.sink
+	v.mu.Unlock()
+	if sink != nil {
+		_ = sink.RecordSensitiveAccess(token, accessor, purpose)
+	}
+}
+
+func (v *Vault) tokenFor(kind, plaintext string) string {
+	mac := hmac.New(sha256.New, v.key)
+	_, _ = mac.Write([]byte(kind))
+	_, _ = mac.Write([]byte{0})
+	_, _ = mac.Write([]byte(plaintext))
+	sum := mac.Sum(nil)
+	prefix := TokenPrefix
+	switch kind {
+	case "bsb":
+		prefix = BSBPrefix
+	case "acct":
+		prefix = AcctPrefix
+	}
+	return prefix + hex.EncodeToString(sum[:16])
 }
 
 func (v *Vault) encrypt(pt []byte) ([]byte, error) {
@@ -111,14 +231,13 @@ func (v *Vault) decrypt(ct []byte) ([]byte, error) {
 	return gcm.Open(nil, nonce, raw, nil)
 }
 
-func shortHash(s string) string {
-	h := sha256.Sum256([]byte(s))
-	return hex.EncodeToString(h[:12])
-}
-
-// ValidTFN checks the ATO TFN algorithm for 8- or 9-digit numbers.
+// ValidTFN checks the ATO modulus for 8- or 9-digit numbers.
+// All-zero values pass the modulus and are rejected.
 func ValidTFN(raw string) bool {
 	digits := digitsOnly(raw)
+	if allZero(digits) {
+		return false
+	}
 	switch len(digits) {
 	case 8:
 		return checkTFN8(digits)
@@ -139,8 +258,20 @@ func digitsOnly(s string) string {
 	return b.String()
 }
 
+func allZero(d string) bool {
+	if d == "" {
+		return false
+	}
+	for _, r := range d {
+		if r != '0' {
+			return false
+		}
+	}
+	return true
+}
+
 var weights9 = []int{1, 4, 3, 7, 5, 8, 6, 9, 10}
-var weights8 = []int{10, 7, 8, 4, 6, 3, 5, 1} // legacy 8-digit weights used in tests
+var weights8 = []int{10, 7, 8, 4, 6, 3, 5, 1}
 
 func checkTFN9(d string) bool {
 	sum := 0
@@ -160,35 +291,121 @@ func checkTFN8(d string) bool {
 	return sum%11 == 0
 }
 
-var isoDate = regexp.MustCompile(`^\d{4}-\d{2}-\d{2}$`)
+type span struct {
+	start  int
+	end    int
+	kind   string
+	secret string
+}
 
-// FindTFNs returns every valid TFN substring in text.
-// Only digit-runs that normalise to exactly 8 or 9 digits are considered,
-// so 11-digit ABNs and longer identifiers cannot produce false TFN hits.
-// ISO dates (YYYY-MM-DD) are excluded — they are 8 digits once separators are stripped
-// and can collide with the TFN checksum by chance.
+// FindTFNs returns the distinct valid TFN digit strings in text.
 func FindTFNs(text string) []string {
 	var found []string
 	seen := map[string]bool{}
-	for _, m := range digitRun.FindAllString(text, -1) {
-		trimmed := strings.TrimSpace(m)
-		if isoDate.MatchString(trimmed) {
-			continue
-		}
-		d := digitsOnly(m)
-		if len(d) != 8 && len(d) != 9 {
-			continue
-		}
-		// Also skip compact YYYYMMDD date shapes (20xx/19xx + month 01-12 + day 01-31).
-		if looksLikeCompactDate(d) {
-			continue
-		}
-		if ValidTFN(d) && !seen[d] {
-			seen[d] = true
-			found = append(found, d)
+	for _, sp := range tfnSpans(text) {
+		if !seen[sp.secret] {
+			seen[sp.secret] = true
+			found = append(found, sp.secret)
 		}
 	}
 	return found
+}
+
+func tfnSpans(text string) []span {
+	var out []span
+	for _, loc := range tfnCandidate.FindAllStringIndex(text, -1) {
+		raw := text[loc[0]:loc[1]]
+		if hexBounded(text, loc[0], loc[1]) || isDateText(raw) {
+			continue
+		}
+		d := digitsOnly(raw)
+		if len(d) != 8 && len(d) != 9 {
+			continue
+		}
+		if looksLikeCompactDate(d) || allZero(d) {
+			continue
+		}
+		if !ValidTFN(d) {
+			continue
+		}
+		out = append(out, span{start: loc[0], end: loc[1], kind: "tfn", secret: d})
+	}
+	return out
+}
+
+func bankSpans(text string) []span {
+	var out []span
+	for _, m := range bsbLabeled.FindAllStringSubmatchIndex(text, -1) {
+		// submatch 1 is the number.
+		if len(m) < 4 {
+			continue
+		}
+		raw := text[m[2]:m[3]]
+		d := digitsOnly(raw)
+		if len(d) != 6 || allZero(d) {
+			continue
+		}
+		out = append(out, span{start: m[2], end: m[3], kind: "bsb", secret: d})
+	}
+	for _, m := range acctLabeled.FindAllStringSubmatchIndex(text, -1) {
+		if len(m) < 4 {
+			continue
+		}
+		raw := text[m[2]:m[3]]
+		d := digitsOnly(raw)
+		if len(d) < 6 || len(d) > 10 || allZero(d) {
+			continue
+		}
+		out = append(out, span{start: m[2], end: m[3], kind: "acct", secret: d})
+	}
+	return out
+}
+
+// hexBounded reports a digit run sitting inside a hex digest. SHA-256 text
+// often contains 8 or 9 decimal digits between a-f letters; those are not TFNs.
+func hexBounded(text string, start, end int) bool {
+	if start > 0 {
+		r, size := utf8.DecodeLastRuneInString(text[:start])
+		if size == 1 && isHexLetter(byte(r)) {
+			return true
+		}
+	}
+	if end < len(text) {
+		r, size := utf8.DecodeRuneInString(text[end:])
+		if size == 1 && isHexLetter(byte(r)) {
+			return true
+		}
+	}
+	return false
+}
+
+func isHexLetter(b byte) bool {
+	return (b >= 'a' && b <= 'f') || (b >= 'A' && b <= 'F')
+}
+
+func isDateText(raw string) bool {
+	s := strings.TrimSpace(raw)
+	s = strings.Map(func(r rune) rune {
+		switch r {
+		case '\u00a0':
+			return ' '
+		case '\u2013', '\u2014':
+			return '-'
+		default:
+			return r
+		}
+	}, s)
+	s = strings.TrimSpace(s)
+	if isoDate.MatchString(s) {
+		_, err := time.Parse("2006-01-02", s)
+		return err == nil
+	}
+	if auDate.MatchString(s) {
+		norm := strings.NewReplacer(".", "-", "/", "-").Replace(s)
+		_, err := time.Parse("02-01-2006", norm)
+		return err == nil
+	}
+	return false
 }
 
 func looksLikeCompactDate(d string) bool {
@@ -201,13 +418,11 @@ func looksLikeCompactDate(d string) bool {
 	}
 	mo := d[4:6]
 	day := d[6:8]
-	if mo < "01" || mo > "12" {
+	if mo < "01" || mo > "12" || day < "01" || day > "31" {
 		return false
 	}
-	if day < "01" || day > "31" {
-		return false
-	}
-	return true
+	_, err := time.Parse("20060102", d)
+	return err == nil
 }
 
 // ContainsTFN reports whether text includes a valid TFN.
@@ -215,67 +430,78 @@ func ContainsTFN(text string) bool {
 	return len(FindTFNs(text)) > 0
 }
 
-// Result of tokenisation.
+// TokeniseResult is the redacted text plus the tokens that replaced secrets.
 type TokeniseResult struct {
 	Text     string
 	Tokens   []string
 	Replaced int
 }
 
-// Tokenise replaces every valid TFN in text with a vault token.
+// Tokenise replaces every TFN span the detector found, plus labelled BSB and
+// bank-account numbers, with keyed vault tokens.
 func Tokenise(text string, vault *Vault) (TokeniseResult, error) {
-	tfns := FindTFNs(text)
+	if vault == nil {
+		return TokeniseResult{}, fmt.Errorf("tfn: vault is required")
+	}
+	hits := append(tfnSpans(text), bankSpans(text)...)
+	hits = dropOverlaps(hits)
+	if len(hits) == 0 {
+		return TokeniseResult{Text: text}, nil
+	}
+	sort.Slice(hits, func(i, j int) bool { return hits[i].start > hits[j].start })
 	out := text
-	tokens := make([]string, 0, len(tfns))
-	for _, tfn := range tfns {
-		tok, err := vault.Put(tfn)
+	tokens := make([]string, 0, len(hits))
+	seen := map[string]bool{}
+	for _, h := range hits {
+		tok, err := vault.Put(h.kind, h.secret)
 		if err != nil {
 			return TokeniseResult{}, err
 		}
-		tokens = append(tokens, tok)
-		// Replace digit forms that match this TFN (with optional separators).
-		out = replaceTFNForms(out, tfn, tok)
-	}
-	return TokeniseResult{Text: out, Tokens: tokens, Replaced: len(tokens)}, nil
-}
-
-func replaceTFNForms(text, tfn, token string) string {
-	// Replace contiguous digit form first.
-	text = strings.ReplaceAll(text, tfn, token)
-	// Also replace spaced / hyphenated presentations of the same digits.
-	patterns := []string{
-		formatGrouped(tfn, 3, " "),
-		formatGrouped(tfn, 3, "-"),
-	}
-	for _, p := range patterns {
-		if p != tfn {
-			text = strings.ReplaceAll(text, p, token)
+		if !seen[tok] {
+			seen[tok] = true
+			tokens = append(tokens, tok)
 		}
+		out = out[:h.start] + tok + out[h.end:]
 	}
-	return text
+	// tokens were collected from the end of the string; present them in text order.
+	sort.SliceStable(tokens, func(i, j int) bool { return strings.Index(out, tokens[i]) < strings.Index(out, tokens[j]) })
+	return TokeniseResult{Text: out, Tokens: tokens, Replaced: len(hits)}, nil
 }
 
-func formatGrouped(digits string, group int, sep string) string {
-	var parts []string
-	for i := 0; i < len(digits); i += group {
-		end := i + group
-		if end > len(digits) {
-			end = len(digits)
+func dropOverlaps(hits []span) []span {
+	if len(hits) < 2 {
+		return hits
+	}
+	sort.Slice(hits, func(i, j int) bool { return hits[i].start < hits[j].start })
+	out := []span{hits[0]}
+	for _, h := range hits[1:] {
+		prev := out[len(out)-1]
+		if h.start < prev.end {
+			// Prefer a labelled bank span over a TFN-shaped account number.
+			if prev.kind == "tfn" && h.kind != "tfn" {
+				out[len(out)-1] = h
+			}
+			continue
 		}
-		parts = append(parts, digits[i:end])
+		out = append(out, h)
 	}
-	return strings.Join(parts, sep)
+	return out
 }
 
-// ScanForLeaks searches haystacks for plaintext TFNs (outside vault tokens).
+// ScanForLeaks searches haystacks for plaintext TFNs outside vault tokens.
 func ScanForLeaks(texts []string) []string {
 	var leaks []string
 	for _, t := range texts {
-		// Strip already-tokenised markers so we don't false-positive on hashes.
-		cleaned := regexp.MustCompile(TokenPrefix+`[a-f0-9]+`).ReplaceAllString(t, "")
+		cleaned := tokenRE.ReplaceAllString(t, "")
 		for _, hit := range FindTFNs(cleaned) {
 			leaks = append(leaks, hit)
 		}
 	}
 	return leaks
+}
+
+// PlaintextBank reports labelled BSB or account numbers still in text.
+func PlaintextBank(text string) bool {
+	cleaned := tokenRE.ReplaceAllString(text, "")
+	return len(bankSpans(cleaned)) > 0
 }

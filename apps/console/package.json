@@ -3,9 +3,9 @@
   "private": true,
   "version": "0.1.0",
   "scripts": {
-    "dev": "next dev -p 3000",
+    "dev": "next dev -p ${CONSOLE_PORT:-3000}",
     "build": "next build",
-    "start": "next start -p 3000",
+    "start": "next start -p ${CONSOLE_PORT:-3000}",
     "typecheck": "tsc --noEmit",
     "test": "node --test test/*.test.mjs"
   },

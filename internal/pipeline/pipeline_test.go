@@ -2,6 +2,9 @@ package pipeline
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
 	"fmt"
 	"strings"
 	"testing"
@@ -9,9 +12,11 @@ import (
 	"github.com/chris-pasquali/bookkeeping-factory/internal/checks"
 	abnconn "github.com/chris-pasquali/bookkeeping-factory/internal/connectors/abn"
 	"github.com/chris-pasquali/bookkeeping-factory/internal/connectors/xero"
+	"github.com/chris-pasquali/bookkeeping-factory/internal/domain"
 	"github.com/chris-pasquali/bookkeeping-factory/internal/extract"
 	"github.com/chris-pasquali/bookkeeping-factory/internal/store"
 	"github.com/chris-pasquali/bookkeeping-factory/internal/tfn"
+	"github.com/shopspring/decimal"
 )
 
 const (
@@ -261,6 +266,34 @@ func TestUnknownClientDoesNotPanic(t *testing.T) {
 	}
 	if _, ok := mem.Client("not-a-client"); ok {
 		t.Fatal("unknown client appeared in the store")
+	}
+}
+
+func TestRenderedHashCoversThePayload(t *testing.T) {
+	base := domain.Item{
+		ID: "item-1", ClientID: clientA, Status: "pending_review", SourceRef: "inv.txt",
+		Extraction: domain.ExtractedInvoice{GSTAmount: decimal.RequireFromString("10.00"), TotalIncGST: decimal.RequireFromString("110.00")},
+	}
+	changed := base
+	changed.Extraction.GSTAmount = decimal.RequireFromString("9.09")
+	a, err := renderedPayloadHash([]domain.Item{base})
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, err := renderedPayloadHash([]domain.Item{changed})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if a == b {
+		t.Fatal("rendered hash did not change when GST changed")
+	}
+	raw, err := json.Marshal([]string{base.ID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	sum := sha256.Sum256(raw)
+	if a == hex.EncodeToString(sum[:]) {
+		t.Fatal("rendered hash collapsed to the item id")
 	}
 }
 

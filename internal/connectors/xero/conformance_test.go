@@ -6,6 +6,7 @@ import (
 	"go/token"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 )
@@ -100,6 +101,20 @@ func TestRepoHasNoLodgePayFinalisePaths(t *testing.T) {
 			return err
 		}
 		content := string(b)
+		scanned := content
+		if strings.HasSuffix(path, "connector.go") {
+			// The denylist names the forbidden identifiers. Scan the rest of the file.
+			scanned = stripForbiddenList(content)
+		}
+		for _, pat := range banned {
+			re, err := regexp.Compile(pat)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if re.MatchString(scanned) {
+				t.Errorf("%s matches forbidden pattern %s", path, pat)
+			}
+		}
 		for _, id := range []string{"LodgeBAS", "LodgeSTP", "FinalisePeriod", "FinalizePeriod", "PayBill", "PayInvoice", "SubmitLodgement"} {
 			if strings.Contains(content, id) {
 				t.Errorf("%s contains Tier A identifier %s", path, id)
@@ -123,7 +138,29 @@ func TestRepoHasNoLodgePayFinalisePaths(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	_ = banned
+	for _, s := range AllowedScopes {
+		if strings.Contains(strings.ToLower(s), "bankfeeds") {
+			t.Fatalf("AllowedScopes contains bankfeeds: %s", s)
+		}
+	}
+	for _, s := range NewFake().RequestedScopes() {
+		if strings.Contains(strings.ToLower(s), "bankfeeds") {
+			t.Fatalf("requested scopes contain bankfeeds: %s", s)
+		}
+	}
+}
+
+func stripForbiddenList(src string) string {
+	start := strings.Index(src, "ForbiddenMethodNames")
+	if start < 0 {
+		return src
+	}
+	rest := src[start:]
+	end := strings.Index(rest, "}")
+	if end < 0 {
+		return src
+	}
+	return src[:start] + rest[end+1:]
 }
 
 func extractStringSlice(src, name string) []string {

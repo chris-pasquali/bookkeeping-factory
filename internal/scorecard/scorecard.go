@@ -24,18 +24,18 @@ import (
 
 // Report is the Phase 0 exit scorecard.
 type Report struct {
-	InvoiceCount          int                `json:"invoice_count"`
-	FieldAccuracy         float64            `json:"field_accuracy"`
-	FieldAccuracyByField  map[string]float64 `json:"field_accuracy_by_field"`
-	SeededErrorCount      int                `json:"seeded_error_count"`
-	SeededErrorsCaught    int                `json:"seeded_errors_caught"`
-	SeededErrorCatchRate  float64            `json:"seeded_error_catch_rate"`
-	MedianReviewSeconds   float64            `json:"median_review_seconds"`
-	TFNLeaks              int                `json:"tfn_leaks"`
-	TFNLeakSamples        []string           `json:"tfn_leak_samples,omitempty"`
-	DraftBillsStaged      int                `json:"draft_bills_staged"`
-	Pass                  bool               `json:"pass"`
-	Notes                 []string           `json:"notes"`
+	InvoiceCount         int                `json:"invoice_count"`
+	FieldAccuracy        float64            `json:"field_accuracy"`
+	FieldAccuracyByField map[string]float64 `json:"field_accuracy_by_field"`
+	SeededErrorCount     int                `json:"seeded_error_count"`
+	SeededErrorsCaught   int                `json:"seeded_errors_caught"`
+	SeededErrorCatchRate float64            `json:"seeded_error_catch_rate"`
+	MedianReviewSeconds  float64            `json:"median_review_seconds"`
+	TFNLeaks             int                `json:"tfn_leaks"`
+	TFNLeakSamples       []string           `json:"tfn_leak_samples,omitempty"`
+	DraftBillsStaged     int                `json:"draft_bills_staged"`
+	Pass                 bool               `json:"pass"`
+	Notes                []string           `json:"notes"`
 }
 
 // Run executes the scorecard against a fixtures directory.
@@ -118,7 +118,9 @@ func Run(fixturesDir string) (Report, error) {
 		} else {
 			item.Status = "pending_review"
 		}
-		mem.UpsertItem(item)
+		if err := mem.UpsertItem(item); err != nil {
+			return Report{}, err
+		}
 
 		// Field accuracy vs ground truth (extraction sidecar should match truth invoice fields).
 		compareFields(item.Extraction, gt.ExtractedInvoice, fields, fieldHits, fieldTotal)

@@ -10,6 +10,7 @@ import (
 	"strings"
 
 	"github.com/chris-pasquali/bookkeeping-factory/internal/extract"
+	"github.com/chris-pasquali/bookkeeping-factory/internal/intake"
 )
 
 // shouldLoad reports invoice inputs. Sidecars (.extract.json, .truth.json),
@@ -103,10 +104,14 @@ func (s *server) seedFixtures(dir string) (int, int, error) {
 		if err != nil {
 			return loaded, skipped, err
 		}
+		text, err := intake.Recognize(context.Background(), s.ocr, plan.Path, b)
+		if err != nil {
+			return loaded, skipped, err
+		}
 		if _, err := s.ap.IngestDocument(context.Background(), plan.ClientID, "", extract.Document{
 			ClientID: plan.ClientID,
 			Path:     plan.Path,
-			Text:     string(b),
+			Text:     text,
 			Mime:     mimeFor(plan.Path),
 		}); err != nil {
 			return loaded, skipped, err
@@ -123,8 +128,30 @@ func mimeFor(path string) string {
 	return "text/plain"
 }
 
-// readIngestPath reads a caller-supplied path. The real-data server restricts
-// this to a configured inbox; the default spike still accepts a local path.
-func readIngestPath(path string) ([]byte, error) {
-	return os.ReadFile(path)
+// readIngestPath reads a file under inbox. Paths that escape the directory are rejected.
+func readIngestPath(inbox, path string) ([]byte, error) {
+	if strings.TrimSpace(inbox) == "" {
+		inbox = "data/inbox"
+	}
+	if strings.Contains(path, "\x00") {
+		return nil, fmt.Errorf("path is outside the inbox")
+	}
+	root, err := filepath.Abs(inbox)
+	if err != nil {
+		return nil, err
+	}
+	cleaned := filepath.Clean(path)
+	full := cleaned
+	if !filepath.IsAbs(cleaned) {
+		full = filepath.Join(root, cleaned)
+	}
+	full, err = filepath.Abs(full)
+	if err != nil {
+		return nil, err
+	}
+	rel, err := filepath.Rel(root, full)
+	if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+		return nil, fmt.Errorf("path is outside the inbox")
+	}
+	return os.ReadFile(full)
 }

@@ -3,7 +3,9 @@ package abn
 import (
 	"encoding/json"
 	"fmt"
+	"net/http"
 	"os"
+	"strings"
 	"time"
 
 	"github.com/chris-pasquali/bookkeeping-factory/internal/checks"
@@ -76,24 +78,28 @@ func (m *Mirror) Lookup(abn string, asAt time.Time) (checks.ABNStatus, error) {
 	return st, nil
 }
 
-// LiveClient would call ABR when GUID is configured; Phase 0 uses mirror only.
+// LiveClient calls ABR when GUID is set and falls back to the mirror on error.
+// An empty GUID never leaves the machine.
 type LiveClient struct {
 	GUID     string
 	BaseURL  string
 	Fallback *Mirror
+	HTTP     *http.Client
 }
 
 func (c *LiveClient) Lookup(abn string, asAt time.Time) (checks.ABNStatus, error) {
-	if c.GUID == "" {
-		if c.Fallback == nil {
+	if c == nil || strings.TrimSpace(c.GUID) == "" {
+		if c == nil || c.Fallback == nil {
 			return checks.ABNStatus{}, fmt.Errorf("abn: no GUID and no mirror")
 		}
 		return c.Fallback.Lookup(abn, asAt)
 	}
-	// Real HTTP call deferred until Chris adds ABN_LOOKUP_GUID.
-	// For now always fall back to mirror so CI stays offline.
+	st, err := c.lookupABR(abn, asAt)
+	if err == nil {
+		return st, nil
+	}
 	if c.Fallback != nil {
 		return c.Fallback.Lookup(abn, asAt)
 	}
-	return checks.ABNStatus{}, fmt.Errorf("abn: live lookup not implemented without mirror fallback")
+	return checks.ABNStatus{}, err
 }
