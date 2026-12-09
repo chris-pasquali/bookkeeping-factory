@@ -1,0 +1,23 @@
+TAX INVOICE
+
+Cancelled Supplies Pty Ltd
+9 Edward Street
+Brisbane QLD 4000
+ABN 51 000 001 684
+
+Invoice number CX-100
+Invoice date 12 November 2026
+Currency AUD
+
+Bill to
+Banksia Family Law Pty Ltd
+ABN 30 111 222 361
+Level 2, 75 Eagle Street
+Brisbane QLD 4000
+
+Description                                          Ex GST      GST
+Office consumables  100.00  10.00
+
+Subtotal (ex GST)                                    100.00
+GST                                                      10.00
+Total (inc GST)                                          110.00

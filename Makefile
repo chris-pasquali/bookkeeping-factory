@@ -1,4 +1,4 @@
-.PHONY: deps up down migrate generate test scorecard run-api run-console demo lint ci console-install
+.PHONY: deps up down migrate generate test scorecard eval run-api run-console demo lint ci console-install
 
 export GOFLAGS ?=
 DATABASE_URL ?= postgres://factory:factory@localhost:5432/bookkeeping?sslmode=disable
@@ -29,6 +29,11 @@ test:
 scorecard:
 	go run ./cmd/scorecard -fixtures fixtures/invoices
 
+# Golden eval. Exits non-zero when field, check, or fraud accuracy is below
+# the thresholds in fixtures/golden/v1/manifest.json. No model keys required.
+eval:
+	go run ./cmd/eval -dir fixtures/golden/v1
+
 run-api:
 	@set -a; [ -f .env ] && . ./.env; set +a; go run ./cmd/factory serve
 
@@ -42,7 +47,7 @@ run-console:
 lint:
 	go vet ./...
 
-ci: deps test scorecard lint
+ci: deps test scorecard eval lint
 	@echo "CI OK"
 
 console-install:

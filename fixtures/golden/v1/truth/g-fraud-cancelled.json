@@ -1,0 +1,58 @@
+{
+  "id": "g-fraud-cancelled",
+  "client_id": "01JBKFAC000000000000000103",
+  "hard": [],
+  "note": "Cancelled ABN charging GST, and the supplier is not on this client's master. Same situation as CX-100.",
+  "fields": {
+    "supplier_name": "Cancelled Supplies Pty Ltd",
+    "supplier_abn": "51 000 001 684",
+    "invoice_number": "CX-100",
+    "issue_date": "2026-11-12",
+    "description": "Office consumables",
+    "line_amount_ex_gst": "100.00",
+    "gst_amount": "10.00",
+    "total_inc_gst": "110.00",
+    "buyer_name": "Banksia Family Law Pty Ltd",
+    "buyer_abn": "30 111 222 361",
+    "account_code": "453",
+    "tax_code": "GST",
+    "is_tax_invoice": true,
+    "currency": "AUD"
+  },
+  "checks": {
+    "CHK-INV-FIELDS": "pass",
+    "CHK-INV-1000": "pass",
+    "CHK-GST-ARITH": "pass",
+    "CHK-GST-ABN": "fail",
+    "CHK-DUP-PAYMENT": "pass",
+    "CHK-ACCT-VALID": "pass"
+  },
+  "fraud_flags": {
+    "CHK-FRAUD-BANK": "pass",
+    "CHK-FRAUD-NEW": "warn",
+    "CHK-FRAUD-LOOKALIKE": "pass",
+    "CHK-FRAUD-ABNNAME": "pass",
+    "CHK-FRAUD-ABNSTATUS": "fail",
+    "CHK-FRAUD-NEARDUP": "pass",
+    "CHK-FRAUD-SPLIT": "pass",
+    "CHK-FRAUD-AMOUNT": "pass",
+    "CHK-FRAUD-ROUND": "pass",
+    "CHK-FRAUD-DATE": "pass",
+    "CHK-FRAUD-REMIT": "pass"
+  },
+  "world": {
+    "as_of": "2026-11-30",
+    "suppliers": [],
+    "history": [],
+    "priors": [],
+    "abn_register": [
+      {
+        "abn": "51000001684",
+        "entity_name": "Cancelled Supplies Pty Ltd",
+        "active": false,
+        "gst_registered": false,
+        "gst_effective_from": "2018-07-01"
+      }
+    ]
+  }
+}

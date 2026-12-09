@@ -1,0 +1,68 @@
+{
+  "id": "g-gst-abn",
+  "client_id": "01JBKFAC000000000000000101",
+  "hard": [],
+  "note": "Demo blocked shape: LC-5521. GST registration ended 30 June 2024. The November 2026 invoice still charges GST.",
+  "fields": {
+    "supplier_name": "Lane Cove Catering Pty Ltd",
+    "supplier_abn": "94 003 322 122",
+    "invoice_number": "LC-5521",
+    "issue_date": "2026-11-09",
+    "description": "Working lunch, client workshop",
+    "line_amount_ex_gst": "220.00",
+    "gst_amount": "22.00",
+    "total_inc_gst": "242.00",
+    "buyer_name": "Harbour & Co Consulting Pty Ltd",
+    "buyer_abn": "33 102 417 032",
+    "account_code": "420",
+    "tax_code": "GST",
+    "is_tax_invoice": true,
+    "currency": "AUD"
+  },
+  "checks": {
+    "CHK-INV-FIELDS": "pass",
+    "CHK-INV-1000": "pass",
+    "CHK-GST-ARITH": "pass",
+    "CHK-GST-ABN": "fail",
+    "CHK-DUP-PAYMENT": "pass",
+    "CHK-ACCT-VALID": "pass"
+  },
+  "fraud_flags": {
+    "CHK-FRAUD-BANK": "pass",
+    "CHK-FRAUD-NEW": "pass",
+    "CHK-FRAUD-LOOKALIKE": "pass",
+    "CHK-FRAUD-ABNNAME": "pass",
+    "CHK-FRAUD-ABNSTATUS": "fail",
+    "CHK-FRAUD-NEARDUP": "pass",
+    "CHK-FRAUD-SPLIT": "pass",
+    "CHK-FRAUD-AMOUNT": "pass",
+    "CHK-FRAUD-ROUND": "pass",
+    "CHK-FRAUD-DATE": "pass",
+    "CHK-FRAUD-REMIT": "pass"
+  },
+  "world": {
+    "as_of": "2026-11-30",
+    "suppliers": [
+      {
+        "name": "Lane Cove Catering Pty Ltd",
+        "abn": "94003322122",
+        "bsb": "062-400",
+        "account": "44556677",
+        "typical_amount": "242.00",
+        "payment_count": 6
+      }
+    ],
+    "history": [],
+    "priors": [],
+    "abn_register": [
+      {
+        "abn": "94003322122",
+        "entity_name": "Lane Cove Catering Pty Ltd",
+        "active": true,
+        "gst_registered": true,
+        "gst_effective_from": "2018-07-01",
+        "gst_effective_to": "2024-06-30"
+      }
+    ]
+  }
+}

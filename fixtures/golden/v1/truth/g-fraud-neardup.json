@@ -1,0 +1,75 @@
+{
+  "id": "g-fraud-neardup",
+  "client_id": "01JBKFAC000000000000000102",
+  "hard": [],
+  "note": "Same supplier and amount as SB-1902 eight days earlier, different invoice number. Far enough apart that the duplicate check does not fire. Same situation as SB-2044.",
+  "fields": {
+    "supplier_name": "Southbank Cleaning Services Pty Ltd",
+    "supplier_abn": "81 002 345 770",
+    "invoice_number": "SB-2044",
+    "issue_date": "2026-11-18",
+    "description": "Night clean, Richmond cafe",
+    "line_amount_ex_gst": "540.00",
+    "gst_amount": "54.00",
+    "total_inc_gst": "594.00",
+    "buyer_name": "Redgum Hospitality Pty Ltd",
+    "buyer_abn": "45 678 912 371",
+    "account_code": "408",
+    "tax_code": "GST",
+    "is_tax_invoice": true,
+    "currency": "AUD"
+  },
+  "checks": {
+    "CHK-INV-FIELDS": "pass",
+    "CHK-INV-1000": "pass",
+    "CHK-GST-ARITH": "pass",
+    "CHK-GST-ABN": "pass",
+    "CHK-DUP-PAYMENT": "pass",
+    "CHK-ACCT-VALID": "pass"
+  },
+  "fraud_flags": {
+    "CHK-FRAUD-BANK": "pass",
+    "CHK-FRAUD-NEW": "pass",
+    "CHK-FRAUD-LOOKALIKE": "pass",
+    "CHK-FRAUD-ABNNAME": "pass",
+    "CHK-FRAUD-ABNSTATUS": "pass",
+    "CHK-FRAUD-NEARDUP": "fail",
+    "CHK-FRAUD-SPLIT": "pass",
+    "CHK-FRAUD-AMOUNT": "pass",
+    "CHK-FRAUD-ROUND": "pass",
+    "CHK-FRAUD-DATE": "pass",
+    "CHK-FRAUD-REMIT": "pass"
+  },
+  "world": {
+    "as_of": "2026-11-30",
+    "suppliers": [
+      {
+        "name": "Southbank Cleaning Services Pty Ltd",
+        "abn": "81002345770",
+        "bsb": "033-200",
+        "account": "77889900",
+        "typical_amount": "594.00",
+        "payment_count": 6
+      }
+    ],
+    "history": [
+      {
+        "supplier_name": "Southbank Cleaning Services Pty Ltd",
+        "supplier_abn": "81002345770",
+        "invoice_number": "SB-1902",
+        "amount": "594.00",
+        "issue_date": "2026-11-10"
+      }
+    ],
+    "priors": [],
+    "abn_register": [
+      {
+        "abn": "81002345770",
+        "entity_name": "Southbank Cleaning Services Pty Ltd",
+        "active": true,
+        "gst_registered": true,
+        "gst_effective_from": "2018-07-01"
+      }
+    ]
+  }
+}

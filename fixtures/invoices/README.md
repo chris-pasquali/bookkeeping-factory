@@ -12,3 +12,5 @@ The demo corpus is a fixed set of 26 Australian supplier bills for three clients
 Clean taxable invoices use 10% GST (`ex-GST / 10`), rounded half away from zero to the cent, and the total is ex-GST + GST. GST-free (`FRE`) and BAS Excluded bills have zero GST. Seeded failures cover `CHK-INV-FIELDS`, `CHK-INV-1000`, `CHK-GST-ARITH`, `CHK-GST-ABN`, `CHK-DUP-PAYMENT`, `CHK-ACCT-VALID`, and the `CHK-FRAUD-*` cases (changed bank tokens, lookalike supplier, ABN name mismatch, cancelled ABN, near-duplicate, split under the approval threshold, payment-instruction text, unusual amount, round amount, and a future date). Bank details on the paper are tokenised at ingest. The supplier whose GST registration has ended is used only on the `CHK-GST-ABN` bill.
 
 Do not commit generated files. CI regenerates them.
+
+`make scorecard` on this corpus is a smoke test. The mock extractor reads the `.extract.json` sidecar, and the median review time is simulated. The eval that can fail is `make eval`, which uses the separate golden set in `fixtures/golden/v1`.

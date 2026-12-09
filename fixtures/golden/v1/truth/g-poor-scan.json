@@ -1,0 +1,69 @@
+{
+  "id": "g-poor-scan",
+  "client_id": "01JBKFAC000000000000000101",
+  "hard": [
+    "poor-scan"
+  ],
+  "note": "The document is the OCR transcript of a poor scan. The label is what the invoice says. The text extractor is expected to miss fields.",
+  "fields": {
+    "supplier_name": "Northside Plumbing & Gas Pty Ltd",
+    "supplier_abn": "84 001 234 609",
+    "invoice_number": "NS-1900",
+    "issue_date": "2026-11-19",
+    "description": "Gas compliance certificate, Margaret Street office",
+    "line_amount_ex_gst": "320.00",
+    "gst_amount": "32.00",
+    "total_inc_gst": "352.00",
+    "buyer_name": "Harbour & Co Consulting Pty Ltd",
+    "buyer_abn": "33 102 417 032",
+    "account_code": "473",
+    "tax_code": "GST",
+    "is_tax_invoice": true,
+    "currency": "AUD"
+  },
+  "checks": {
+    "CHK-INV-FIELDS": "pass",
+    "CHK-INV-1000": "pass",
+    "CHK-GST-ARITH": "pass",
+    "CHK-GST-ABN": "pass",
+    "CHK-DUP-PAYMENT": "pass",
+    "CHK-ACCT-VALID": "pass"
+  },
+  "fraud_flags": {
+    "CHK-FRAUD-BANK": "pass",
+    "CHK-FRAUD-NEW": "pass",
+    "CHK-FRAUD-LOOKALIKE": "pass",
+    "CHK-FRAUD-ABNNAME": "pass",
+    "CHK-FRAUD-ABNSTATUS": "pass",
+    "CHK-FRAUD-NEARDUP": "pass",
+    "CHK-FRAUD-SPLIT": "pass",
+    "CHK-FRAUD-AMOUNT": "pass",
+    "CHK-FRAUD-ROUND": "pass",
+    "CHK-FRAUD-DATE": "pass",
+    "CHK-FRAUD-REMIT": "pass"
+  },
+  "world": {
+    "as_of": "2026-11-30",
+    "suppliers": [
+      {
+        "name": "Northside Plumbing & Gas Pty Ltd",
+        "abn": "84001234609",
+        "bsb": "062-000",
+        "account": "11111111",
+        "typical_amount": "352.00",
+        "payment_count": 6
+      }
+    ],
+    "history": [],
+    "priors": [],
+    "abn_register": [
+      {
+        "abn": "84001234609",
+        "entity_name": "Northside Plumbing & Gas Pty Ltd",
+        "active": true,
+        "gst_registered": true,
+        "gst_effective_from": "2018-07-01"
+      }
+    ]
+  }
+}

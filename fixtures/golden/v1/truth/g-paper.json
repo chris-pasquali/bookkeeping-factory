@@ -1,0 +1,67 @@
+{
+  "id": "g-paper",
+  "client_id": "01JBKFAC000000000000000103",
+  "hard": [],
+  "note": "Demo shape WE-1408. The paper shows GST $15.00 and total $165.00. This label follows the paper. The old scorecard sidecar that said $18 and $168 is not an input.",
+  "fields": {
+    "supplier_name": "West End Print Pty Ltd",
+    "supplier_abn": "53 001 456 793",
+    "invoice_number": "WE-1408",
+    "issue_date": "2026-11-13",
+    "description": "Business cards, 250, uncoated",
+    "line_amount_ex_gst": "150.00",
+    "gst_amount": "15.00",
+    "total_inc_gst": "165.00",
+    "buyer_name": "Banksia Family Law Pty Ltd",
+    "buyer_abn": "30 111 222 361",
+    "account_code": "461",
+    "tax_code": "GST",
+    "is_tax_invoice": true,
+    "currency": "AUD"
+  },
+  "checks": {
+    "CHK-INV-FIELDS": "pass",
+    "CHK-INV-1000": "pass",
+    "CHK-GST-ARITH": "pass",
+    "CHK-GST-ABN": "pass",
+    "CHK-DUP-PAYMENT": "pass",
+    "CHK-ACCT-VALID": "pass"
+  },
+  "fraud_flags": {
+    "CHK-FRAUD-BANK": "pass",
+    "CHK-FRAUD-NEW": "pass",
+    "CHK-FRAUD-LOOKALIKE": "pass",
+    "CHK-FRAUD-ABNNAME": "pass",
+    "CHK-FRAUD-ABNSTATUS": "pass",
+    "CHK-FRAUD-NEARDUP": "pass",
+    "CHK-FRAUD-SPLIT": "pass",
+    "CHK-FRAUD-AMOUNT": "pass",
+    "CHK-FRAUD-ROUND": "pass",
+    "CHK-FRAUD-DATE": "pass",
+    "CHK-FRAUD-REMIT": "pass"
+  },
+  "world": {
+    "as_of": "2026-11-30",
+    "suppliers": [
+      {
+        "name": "West End Print Pty Ltd",
+        "abn": "53001456793",
+        "bsb": "064-400",
+        "account": "17181920",
+        "typical_amount": "165.00",
+        "payment_count": 6
+      }
+    ],
+    "history": [],
+    "priors": [],
+    "abn_register": [
+      {
+        "abn": "53001456793",
+        "entity_name": "West End Print Pty Ltd",
+        "active": true,
+        "gst_registered": true,
+        "gst_effective_from": "2018-07-01"
+      }
+    ]
+  }
+}

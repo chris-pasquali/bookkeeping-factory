@@ -36,6 +36,10 @@ fixtures/invoices/*
 !fixtures/invoices/README.md
 fixtures/abn-mirror/mirror.json
 fixtures/invoices/scorecard.json
+fixtures/golden/v1/eval-report.json
+# Redacted invoices tried on one machine. Never commit them.
+fixtures/golden/local/*
+!fixtures/golden/local/README.md
 
 # OS / IDE
 .DS_Store

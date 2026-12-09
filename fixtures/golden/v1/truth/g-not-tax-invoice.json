@@ -1,0 +1,67 @@
+{
+  "id": "g-not-tax-invoice",
+  "client_id": "01JBKFAC000000000000000101",
+  "hard": [],
+  "note": "Demo blocked shape: a quotation with no supplier ABN. Same situation as KP-901.",
+  "fields": {
+    "supplier_name": "Kingsford Print Pty Ltd",
+    "supplier_abn": "",
+    "invoice_number": "KP-901",
+    "issue_date": "2026-11-11",
+    "description": "Quote for 500 letterheads, uncoated",
+    "line_amount_ex_gst": "240.00",
+    "gst_amount": "24.00",
+    "total_inc_gst": "264.00",
+    "buyer_name": "Harbour & Co Consulting Pty Ltd",
+    "buyer_abn": "33 102 417 032",
+    "account_code": "461",
+    "tax_code": "GST",
+    "is_tax_invoice": false,
+    "currency": "AUD"
+  },
+  "checks": {
+    "CHK-INV-FIELDS": "fail",
+    "CHK-INV-1000": "pass",
+    "CHK-GST-ARITH": "pass",
+    "CHK-GST-ABN": "fail",
+    "CHK-DUP-PAYMENT": "pass",
+    "CHK-ACCT-VALID": "pass"
+  },
+  "fraud_flags": {
+    "CHK-FRAUD-BANK": "pass",
+    "CHK-FRAUD-NEW": "pass",
+    "CHK-FRAUD-LOOKALIKE": "pass",
+    "CHK-FRAUD-ABNNAME": "pass",
+    "CHK-FRAUD-ABNSTATUS": "pass",
+    "CHK-FRAUD-NEARDUP": "pass",
+    "CHK-FRAUD-SPLIT": "pass",
+    "CHK-FRAUD-AMOUNT": "pass",
+    "CHK-FRAUD-ROUND": "pass",
+    "CHK-FRAUD-DATE": "pass",
+    "CHK-FRAUD-REMIT": "pass"
+  },
+  "world": {
+    "as_of": "2026-11-30",
+    "suppliers": [
+      {
+        "name": "Kingsford Print Pty Ltd",
+        "abn": "25001478548",
+        "bsb": "062-300",
+        "account": "33445566",
+        "typical_amount": "264.00",
+        "payment_count": 6
+      }
+    ],
+    "history": [],
+    "priors": [],
+    "abn_register": [
+      {
+        "abn": "25001478548",
+        "entity_name": "Kingsford Print Pty Ltd",
+        "active": true,
+        "gst_registered": true,
+        "gst_effective_from": "2018-07-01"
+      }
+    ]
+  }
+}
