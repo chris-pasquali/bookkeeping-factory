@@ -35,5 +35,11 @@ test("console page is keyboard-first review surface", () => {
 
 test("no lodge/pay/finalise in console sources", () => {
   const page = readFileSync(join(root, "app/page.tsx"), "utf8");
+  const playbooks = readFileSync(join(root, "app/playbooks/page.tsx"), "utf8");
   assert.doesNotMatch(page, /Lodge|Finalise|Finalize|PayBill/);
+  assert.doesNotMatch(playbooks, /Lodge|Finalise|Finalize|PayBill/);
+  assert.match(playbooks, /playbook-version/);
+  assert.match(playbooks, /registered agent/);
+  assert.match(playbooks, /not a lodgement/);
+  assert.match(playbooks, /Australia\/Sydney/);
 });

@@ -37,11 +37,29 @@ body {
   border-bottom: 1px solid var(--line);
 }
 
+.brand-block {
+  display: flex;
+  align-items: baseline;
+  gap: 1.25rem;
+}
+
 .brand {
   font-size: 1.35rem;
   letter-spacing: 0.02em;
   font-weight: 700;
   color: var(--focus);
+}
+
+.nav {
+  display: flex;
+  gap: 0.9rem;
+}
+
+.nav a {
+  color: var(--focus);
+  font-family: var(--mono);
+  font-size: 0.85rem;
+  text-decoration: none;
 }
 
 .hint {
@@ -267,6 +285,57 @@ textarea {
   border: 1px solid var(--fail);
   color: var(--fail);
   white-space: pre-wrap;
+}
+
+.banner.working {
+  border-color: var(--accent);
+  color: var(--ink);
+}
+
+.playbook-head {
+  padding: 0.9rem 1rem 0.2rem;
+}
+
+.playbook-head h2 {
+  margin: 0;
+}
+
+.step {
+  border: 1px solid var(--line);
+  padding: 0.7rem 0.8rem;
+  margin-top: 0.55rem;
+}
+
+.step.current {
+  border-color: var(--accent);
+}
+
+.step.later {
+  opacity: 0.55;
+}
+
+.step.ruled_out {
+  border-color: color-mix(in srgb, var(--pass) 45%, var(--line));
+}
+
+.step.present {
+  border-color: color-mix(in srgb, var(--fail) 55%, var(--line));
+}
+
+.outcome {
+  font-family: var(--mono);
+  font-size: 0.82rem;
+}
+
+.sources {
+  margin: 0.4rem 0 0;
+  padding-left: 1.1rem;
+  color: var(--muted);
+  font-size: 0.85rem;
+}
+
+.sources a {
+  color: var(--focus);
 }
 
 .facts {

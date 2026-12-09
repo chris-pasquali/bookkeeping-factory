@@ -207,6 +207,8 @@ const EVENT_LABEL: Record<string, string> = {
   stage_draft_bill: "Draft bill staged",
   approve_rejected: "Approval refused",
   fraud_override: "Fraud override recorded",
+  playbook_step: "Playbook step recorded",
+  playbook_complete: "Playbook working paper complete",
 };
 
 const MONTHS = [
@@ -1244,7 +1246,15 @@ export default function ReviewPage() {
                 <ol className="trail">
                   {provenance.map((row, idx) => {
                     const event = String(row.record?.event ?? "event");
-                    const extra = [row.record?.decision, row.record?.reason, row.record?.note, row.record?.status]
+                    const extra = [
+                      row.record?.playbook_version ? `playbook ${row.record.playbook_version}` : "",
+                      row.record?.step_id,
+                      row.record?.outcome,
+                      row.record?.decision,
+                      row.record?.reason,
+                      row.record?.note,
+                      row.record?.status,
+                    ]
                       .filter((part) => typeof part === "string" && part !== "")
                       .join(" · ");
                     return (

@@ -1,0 +1,109 @@
+# GST item rule-out. Data, not a prompt.
+# Version and effective_from are stored with every step outcome.
+# Wording follows docs/bookkeeping-factory/australian-compliance.md
+# (sources checked 22 November 2026) and the ATO pages below.
+# Working paper only. This playbook does not lodge, pay, or finalise.
+id: gst-item-ruleout
+title: GST item rule-out
+version: "2026.1"
+effective_from: "2026-07-01"
+scope: item
+case_type: gst_review
+boundary: Working paper for a registered agent. The factory does not lodge, pay, or finalise, and this playbook is not tax advice.
+sources:
+  - title: ATO — When you can claim a GST credit
+    url: https://www.ato.gov.au/businesses-and-organisations/gst-excise-and-indirect-taxes/gst/claiming-gst-credits/when-you-can-claim-a-gst-credit
+    used_for: creditable purpose, tax invoice above $82.50, evidence for a purchase of $82.50 or less
+  - title: ATO — When you can't claim a GST credit
+    url: https://www.ato.gov.au/businesses-and-organisations/gst-excise-and-indirect-taxes/gst/claiming-gst-credits/when-you-cannot-claim-a-gst-credit
+    used_for: GST-free purchases, input-taxed purchases, private use, supplier not registered, wages
+  - title: ATO — Tax invoices
+    url: https://www.ato.gov.au/businesses-and-organisations/gst-excise-and-indirect-taxes/gst/tax-invoices/
+    used_for: $82.50, the seven particulars under $1,000, buyer identity at $1,000 or more
+  - title: ATO — Simpler BAS GST bookkeeping guide
+    url: https://www.ato.gov.au/businesses-and-organisations/preparing-lodging-and-paying/business-activity-statements-bas/goods-and-services-tax-gst/simpler-bas-gst-bookkeeping-guide
+    used_for: GST-free sales versus input-taxed sales, items not reported on the BAS
+  - title: ATO — Types of adjustments
+    url: https://www.ato.gov.au/businesses-and-organisations/gst-excise-and-indirect-taxes/gst/completing-your-bas-for-gst/making-adjustments-on-your-activity-statements/types-of-adjustments
+    used_for: increasing and decreasing adjustments, the $1,000 GST-exclusive change-in-use threshold
+steps:
+  - id: gst-free
+    question: Is this acquisition GST-free? A GST-free purchase (basic food, most health, education, and childcare) has no GST in the price, so there is no credit on this bill. That is not the same as a purchase you use to make a GST-free sale, which can still be creditable.
+    deterministic:
+      check: CHK-PLAY-GST-FREE
+  - id: input-taxed
+    question: Is this acquisition input-taxed? Residential rent and many financial supplies (bank fees, loan interest) have no GST and no credit. GST-free and input-taxed both show nil GST. They are different codes. A credit on an input-taxed purchase is an over-claim.
+    deterministic:
+      check: CHK-PLAY-INPUT-TAXED
+  - id: bas-excluded
+    question: Is this item excluded from the GST labels? Wages, superannuation, drawings, loan principal, stamp duty, and most government taxes, fees, and charges are not reported on the BAS for GST and are not a credit.
+    deterministic:
+      check: CHK-PLAY-BAS-EXCLUDED
+  - id: tax-invoice-82-50
+    question: Is the GST-inclusive price $82.50 or less? A tax invoice is not required, but you still need evidence (a tax invoice, docket, receipt, invoice, or a record of the supplier's name and ABN, the date, a description, and the amount) before a credit.
+    deterministic:
+      check: CHK-PLAY-INV-8250
+  - id: tax-invoice-under-1000
+    question: Where the price is over $82.50 and under $1,000, does the document have the tax-invoice particulars? It must show that it is intended to be a tax invoice, the seller's identity and ABN, the date, a description and the price, the GST amount (or that the total includes GST where GST is exactly 1/11), and the extent to which each sale is taxable.
+    deterministic:
+      check: CHK-PLAY-INV-UNDER-1000
+  - id: tax-invoice-1000
+    question: Where the price is $1,000 or more, does the tax invoice also show the buyer's identity or ABN?
+    deterministic:
+      check: CHK-PLAY-INV-1000
+  - id: supplier-registration
+    question: Was the supplier registered for GST on the invoice date? A supplier who is not registered cannot charge GST. A credit on that bill is an over-claim.
+    deterministic:
+      check: CHK-PLAY-GST-ABN
+  - id: gst-arithmetic
+    question: Is GST exactly 10 percent of the ex-GST amount on a taxable line, and zero on a GST-free, input-taxed, or BAS-excluded line, with ex-GST plus GST equal to the total?
+    deterministic:
+      check: CHK-PLAY-GST-ARITH
+  - id: duplicate
+    question: Is this the same supplier, invoice number, and amount as another bill in this client file? The same credit must not be taken twice.
+    deterministic:
+      check: CHK-PLAY-DUP
+  - id: prior-period
+    question: Does the invoice date fall outside the BAS period selected for this working paper? A document from another period is not part of this activity statement.
+    deterministic:
+      check: CHK-PLAY-PRIOR-PERIOD
+  - id: creditable-purpose
+    question: What is the creditable purpose of this acquisition? A credit is only for GST in the price of something used in the enterprise, and not to the extent it is used to make input-taxed supplies. Use to make GST-free supplies can still be creditable. The factory does not decide purpose.
+    human:
+      confirmation_required: true
+      outcomes:
+        - id: wholly_creditable
+          label: Wholly for a creditable purpose
+        - id: partly_creditable
+          label: Partly creditable — apportion
+        - id: not_creditable
+          label: Not creditable
+  - id: private-use
+    question: Is any part of this acquisition private or domestic use? A credit is not available to that extent. Mixed use is claimed only on the business portion.
+    human:
+      confirmation_required: true
+      outcomes:
+        - id: no_private_use
+          label: No private or domestic use
+        - id: private_use_present
+          label: Private or domestic use is present
+  - id: adjustments
+    question: Is an increasing or decreasing adjustment required for a change in creditable purpose or a correction? A change of purpose on a purchase of $1,000 GST-exclusive or less generally does not need that adjustment. Recording it here does not put it on an activity statement.
+    human:
+      confirmation_required: true
+      outcomes:
+        - id: no_adjustment
+          label: No adjustment
+        - id: increasing
+          label: Increasing adjustment
+        - id: decreasing
+          label: Decreasing adjustment
+  - id: residual
+    question: Is anything about this item still unexplained after the steps above? The checks decided the earlier steps. This confirmation does not lodge anything.
+    human:
+      confirmation_required: true
+      outcomes:
+        - id: explained
+          label: Explained by the steps above
+        - id: unexplained
+          label: Something is still unexplained

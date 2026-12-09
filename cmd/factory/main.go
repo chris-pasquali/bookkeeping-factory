@@ -21,6 +21,7 @@ import (
 	"github.com/chris-pasquali/bookkeeping-factory/internal/gateway"
 	"github.com/chris-pasquali/bookkeeping-factory/internal/intake"
 	"github.com/chris-pasquali/bookkeeping-factory/internal/pipeline"
+	"github.com/chris-pasquali/bookkeeping-factory/internal/playbook"
 	"github.com/chris-pasquali/bookkeeping-factory/internal/store"
 	"github.com/chris-pasquali/bookkeeping-factory/internal/synth"
 	"github.com/chris-pasquali/bookkeeping-factory/internal/tfn"
@@ -52,6 +53,7 @@ type server struct {
 	store      store.Store
 	ap         *pipeline.AP
 	vault      *tfn.Vault
+	playbooks  *playbook.Catalog
 	apiToken   string
 	reviewerID string
 	inboxDir   string
@@ -141,15 +143,24 @@ func newServer() (*server, error) {
 			}
 		}
 	}
+	books, err := playbook.Load()
+	if err != nil {
+		return nil, err
+	}
 	return &server{
 		store:      st,
 		ap:         ap,
 		vault:      vault,
+		playbooks:  books,
 		apiToken:   os.Getenv("FACTORY_API_TOKEN"),
 		reviewerID: envOr("FACTORY_REVIEWER_ID", "operator"),
 		inboxDir:   envOr("FACTORY_INBOX_DIR", "data/inbox"),
 		ocr:        ocr,
 	}, nil
+}
+
+func (s *server) playNow() time.Time {
+	return time.Now().UTC()
 }
 
 func localCompleter() gateway.Completer {
@@ -213,6 +224,8 @@ func (s *server) handler() http.Handler {
 	mux.HandleFunc("/api/approvals", s.handleApprovals)
 	mux.HandleFunc("/api/provenance", s.handleProvenance)
 	mux.HandleFunc("/api/staged", s.handleStaged)
+	mux.HandleFunc("/api/playbooks", s.handlePlaybooks)
+	mux.HandleFunc("/api/playbooks/", s.handlePlaybook)
 	return withCORS(withAuth(s.apiToken, mux))
 }
 
