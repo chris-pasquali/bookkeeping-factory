@@ -1,0 +1,26 @@
+{
+  "expect_fail": "CHK-FRAUD-AMOUNT",
+  "expect_verdict": "WARN",
+  "suppliers": [
+    {
+      "Name": "Acme Pty Ltd",
+      "ABN": "51824753556",
+      "TypicalAmount": "100.00"
+    }
+  ],
+  "invoice": {
+    "supplier_name": "Acme Pty Ltd",
+    "supplier_abn": "51 824 753 556",
+    "invoice_number": "INV-BIG",
+    "issue_date": "2026-10-15",
+    "description": "Unusual total",
+    "line_amount_ex_gst": "909.00",
+    "gst_amount": "90.90",
+    "total_inc_gst": "999.90",
+    "buyer_name": "Pilot Co",
+    "account_code": "400",
+    "tax_code": "GST",
+    "is_tax_invoice": true,
+    "currency": "AUD"
+  }
+}

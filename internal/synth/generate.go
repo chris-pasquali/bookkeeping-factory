@@ -40,6 +40,17 @@ type demoSupplier struct {
 	Address string
 	// GSTTo, when set, is the last day of GST registration (YYYY-MM-DD).
 	GSTTo string
+	// BSB and Account are the supplier's usual bank details. They are written
+	// on the synthetic invoice and tokenised before they are stored. The master
+	// keeps only the tokens.
+	BSB     string
+	Account string
+	// Typical is the usual GST-inclusive total, used by the amount check.
+	Typical string
+	// Cancelled marks an ABN that ABN Lookup reports as not active.
+	Cancelled bool
+	// NewSupplier is absent from the client's supplier master.
+	NewSupplier bool
 }
 
 type demoInvoice struct {
@@ -67,6 +78,12 @@ type demoInvoice struct {
 	Seeded     []string
 	Scenario   string
 	Note       string
+	// DisplayName replaces the supplier's registered name on the paper and
+	// in the extraction. The ABN stays the supplier's ABN.
+	DisplayName string
+	// BSB and BankAccount override the supplier's usual bank details on this bill.
+	BSB         string
+	BankAccount string
 }
 
 // Generate writes the synthetic firm: three clients, believable suppliers,
@@ -175,25 +192,28 @@ func demoClients() []demoClient {
 
 func demoSuppliers() []demoSupplier {
 	return []demoSupplier{
-		{Name: "Northside Plumbing & Gas Pty Ltd", ABN: "84001234609", Address: "12 Walker Street, North Sydney NSW 2060"},
-		{Name: "Pacific Cloud Software Pty Ltd", ABN: "22004567891", Address: "Level 4, 120 Sussex Street, Sydney NSW 2000"},
-		{Name: "Harbour Stationery Co Pty Ltd", ABN: "15098765450", Address: "88 George Street, The Rocks NSW 2000"},
-		{Name: "Southern Cross Internet Pty Ltd", ABN: "49012345686", Address: "5 Martin Place, Sydney NSW 2000"},
-		{Name: "Watt & Co Electricians Pty Ltd", ABN: "86007654338", Address: "40 Military Road, Neutral Bay NSW 2089"},
-		{Name: "Kingsford Print Pty Ltd", ABN: "25001478548", Address: "19 Gardeners Road, Kingsford NSW 2032"},
-		{Name: "Lane Cove Catering Pty Ltd", ABN: "94003322122", Address: "8 Burns Bay Road, Lane Cove NSW 2066", GSTTo: "2024-06-30"},
-		{Name: "Harbour City Couriers Pty Ltd", ABN: "12009876559", Address: "14 Clarence Street, Sydney NSW 2000"},
-		{Name: "Yarra Fresh Markets Pty Ltd", ABN: "58001239892", Address: "210 Swan Street, Richmond VIC 3121"},
-		{Name: "Southbank Cleaning Services Pty Ltd", ABN: "81002345770", Address: "3 Southbank Boulevard, Southbank VIC 3006"},
-		{Name: "Yarra Energy Retail Pty Ltd", ABN: "61004568180", Address: "Level 10, 500 Bourke Street, Melbourne VIC 3000"},
-		{Name: "Queen Street Conveyancing Pty Ltd", ABN: "72003457023", Address: "90 Queen Street, Melbourne VIC 3000"},
-		{Name: "Carlton Kitchen Co Pty Ltd", ABN: "91005678290", Address: "55 Lygon Street, Carlton VIC 3053"},
-		{Name: "Docklands Linen Service Pty Ltd", ABN: "27007890151", Address: "18 Docklands Drive, Docklands VIC 3008"},
-		{Name: "Creek Street Stationery Pty Ltd", ABN: "36008901249", Address: "75 Creek Street, Brisbane QLD 4000"},
-		{Name: "River Transcripts Pty Ltd", ABN: "47009012350", Address: "12 Eagle Street, Brisbane QLD 4000"},
-		{Name: "Spring Hill Motor Inn Pty Ltd", ABN: "68002345960", Address: "28 Leichhardt Street, Spring Hill QLD 4000"},
-		{Name: "Fortitude Cleaning Pty Ltd", ABN: "79003456881", Address: "6 James Street, Fortitude Valley QLD 4006"},
-		{Name: "West End Print Pty Ltd", ABN: "53001456793", Address: "140 Boundary Street, West End QLD 4101"},
+		{Name: "Northside Plumbing & Gas Pty Ltd", ABN: "84001234609", Address: "12 Walker Street, North Sydney NSW 2060", BSB: "062-182", Account: "44556671", Typical: "528.00"},
+		{Name: "Pacific Cloud Software Pty Ltd", ABN: "22004567891", Address: "Level 4, 120 Sussex Street, Sydney NSW 2000", BSB: "082-001", Account: "11223344", Typical: "99.00"},
+		{Name: "Harbour Stationery Co Pty Ltd", ABN: "15098765450", Address: "88 George Street, The Rocks NSW 2000", BSB: "062-010", Account: "55667788", Typical: "70.95"},
+		{Name: "Southern Cross Internet Pty Ltd", ABN: "49012345686", Address: "5 Martin Place, Sydney NSW 2000", BSB: "032-000", Account: "10293847", Typical: "141.90"},
+		{Name: "Watt & Co Electricians Pty Ltd", ABN: "86007654338", Address: "40 Military Road, Neutral Bay NSW 2089", BSB: "062-200", Account: "22334455", Typical: "396.00"},
+		{Name: "Kingsford Print Pty Ltd", ABN: "25001478548", Address: "19 Gardeners Road, Kingsford NSW 2032", BSB: "062-300", Account: "33445566", Typical: "264.00"},
+		{Name: "Lane Cove Catering Pty Ltd", ABN: "94003322122", Address: "8 Burns Bay Road, Lane Cove NSW 2066", GSTTo: "2024-06-30", BSB: "062-400", Account: "44556677", Typical: "242.00"},
+		{Name: "Harbour City Couriers Pty Ltd", ABN: "12009876559", Address: "14 Clarence Street, Sydney NSW 2000", BSB: "062-500", Account: "55667789", Typical: "204.60"},
+		{Name: "Yarra Fresh Markets Pty Ltd", ABN: "58001239892", Address: "210 Swan Street, Richmond VIC 3121", BSB: "033-100", Account: "66778899", Typical: "86.40"},
+		{Name: "Southbank Cleaning Services Pty Ltd", ABN: "81002345770", Address: "3 Southbank Boulevard, Southbank VIC 3006", BSB: "033-200", Account: "77889900", Typical: "594.00"},
+		{Name: "Yarra Energy Retail Pty Ltd", ABN: "61004568180", Address: "Level 10, 500 Bourke Street, Melbourne VIC 3000", BSB: "033-300", Account: "88990011", Typical: "968.00"},
+		{Name: "Queen Street Conveyancing Pty Ltd", ABN: "72003457023", Address: "90 Queen Street, Melbourne VIC 3000", BSB: "033-400", Account: "99001122", Typical: "640.00"},
+		{Name: "Carlton Kitchen Co Pty Ltd", ABN: "91005678290", Address: "55 Lygon Street, Carlton VIC 3053", BSB: "033-500", Account: "10111213", Typical: "2640.00"},
+		{Name: "Docklands Linen Service Pty Ltd", ABN: "27007890151", Address: "18 Docklands Drive, Docklands VIC 3008", BSB: "033-600", Account: "12131415", Typical: "225.00"},
+		{Name: "Creek Street Stationery Pty Ltd", ABN: "36008901249", Address: "75 Creek Street, Brisbane QLD 4000", BSB: "064-000", Account: "13141516", Typical: "49.50"},
+		{Name: "River Transcripts Pty Ltd", ABN: "47009012350", Address: "12 Eagle Street, Brisbane QLD 4000", BSB: "064-100", Account: "14151617", Typical: "352.00"},
+		{Name: "Spring Hill Motor Inn Pty Ltd", ABN: "68002345960", Address: "28 Leichhardt Street, Spring Hill QLD 4000", BSB: "064-200", Account: "15161718", Typical: "451.00"},
+		{Name: "Fortitude Cleaning Pty Ltd", ABN: "79003456881", Address: "6 James Street, Fortitude Valley QLD 4006", BSB: "064-300", Account: "16171819", Typical: "302.50"},
+		{Name: "West End Print Pty Ltd", ABN: "53001456793", Address: "140 Boundary Street, West End QLD 4101", BSB: "064-400", Account: "17181920", Typical: "168.00"},
+		{Name: "Northside Plumbers & Gas Pty Ltd", ABN: "51000000680", Address: "14 Walker Street, North Sydney NSW 2060", BSB: "062-999", Account: "10020030", NewSupplier: true},
+		{Name: "Cancelled Supplies Pty Ltd", ABN: "51000001684", Address: "9 Edward Street, Brisbane QLD 4000", BSB: "064-777", Account: "20030040", Cancelled: true, NewSupplier: true},
+		{Name: "Eagle Street Catering Pty Ltd", ABN: "51000002688", Address: "80 Eagle Street, Brisbane QLD 4000", BSB: "064-500", Account: "18192021", Typical: "900.00"},
 	}
 }
 
@@ -220,6 +240,12 @@ func demoInvoices() []demoInvoice {
 		{ID: "inv-018", Client: b, Supplier: "Spring Hill Motor Inn Pty Ltd", Number: "SH-88", Date: "2026-11-22", Description: "Accommodation, partner conference 21–22 November", Ex: "410.00", Tax: "GST", Account: "493", Scenario: "clean", Confidence: 0.97},
 		{ID: "inv-019", Client: b, Supplier: "Fortitude Cleaning Pty Ltd", Number: "FC-612", Date: "2026-11-15", Description: "Weekly clean, Eagle Street office", Ex: "275.00", Tax: "GST", Account: "408", Scenario: "clean", Confidence: 0.98},
 		{ID: "inv-020", Client: b, Supplier: "West End Print Pty Ltd", Number: "WE-1408", Date: "2026-11-13", Description: "Business cards, 250, uncoated", Ex: "150.00", GST: "18.00", Total: "168.00", DocGST: "15.00", DocTotal: "165.00", Tax: "GST", Account: "461", Scenario: "extraction-gst", Seeded: []string{"CHK-GST-ARITH"}, Note: "The paper invoice shows GST $15.00 and total $165.00. The extractor read $18.00 and $168.00.", Confidence: 0.62},
+		{ID: "inv-021", Client: h, Supplier: "Northside Plumbing & Gas Pty Ltd", Number: "NS-2201", Date: "2026-11-24", Description: "Emergency make-safe, after-hours callout", Ex: "2000.00", Tax: "GST", Account: "473", BSB: "032-099", BankAccount: "99887766", Scenario: "bank-details-changed", Seeded: []string{"CHK-FRAUD-BANK", "CHK-FRAUD-REMIT", "CHK-FRAUD-AMOUNT", "CHK-FRAUD-ROUND"}, Note: "Please note our new bank details and arrange urgent payment to the account below.", Confidence: 0.91},
+		{ID: "inv-022", Client: h, Supplier: "Northside Plumbers & Gas Pty Ltd", Number: "NP-17", Date: "2099-04-11", Description: "Callout, blocked drain, Walker Street", Ex: "150.00", Tax: "GST", Account: "473", Scenario: "lookalike-supplier", Seeded: []string{"CHK-FRAUD-LOOKALIKE", "CHK-FRAUD-DATE"}, Confidence: 0.88},
+		{ID: "inv-023", Client: r, Supplier: "Yarra Fresh Markets Pty Ltd", Number: "MF-12", Date: "2026-11-18", Description: "Produce, Richmond cafe", Ex: "40.00", Tax: "GST", Account: "310", DisplayName: "Melbourne Fresh Direct Pty Ltd", Scenario: "abn-name-mismatch", Seeded: []string{"CHK-FRAUD-ABNNAME"}, Confidence: 0.9},
+		{ID: "inv-024", Client: b, Supplier: "Cancelled Supplies Pty Ltd", Number: "CX-100", Date: "2026-11-12", Description: "Office consumables", Ex: "100.00", Tax: "GST", Account: "453", Scenario: "abn-cancelled", Seeded: []string{"CHK-FRAUD-ABNSTATUS"}, Confidence: 0.86},
+		{ID: "inv-025", Client: r, Supplier: "Southbank Cleaning Services Pty Ltd", Number: "SB-2044", Date: "2026-11-27", Description: "Night clean, Richmond cafe", Ex: "540.00", Tax: "GST", Account: "408", Scenario: "near-duplicate", Seeded: []string{"CHK-FRAUD-NEARDUP"}, Note: "Same amount as SB-1902, different invoice number.", Confidence: 0.93},
+		{ID: "inv-026", Client: b, Supplier: "Eagle Street Catering Pty Ltd", Number: "ES-88", Date: "2026-11-21", Description: "Board lunch, Eagle Street", Ex: "800.00", Tax: "GST", Account: "420", Scenario: "split-under-threshold", Seeded: []string{"CHK-FRAUD-SPLIT"}, Note: "Second catering bill this fortnight, just under the approval limit.", Confidence: 0.9},
 	}
 }
 
@@ -267,8 +293,21 @@ func buildInvoice(inv demoInvoice, client demoClient, supplier demoSupplier) (do
 		conf = 0.97
 	}
 
+	name := supplier.Name
+	if inv.DisplayName != "" {
+		name = inv.DisplayName
+	}
+	paper := supplier
+	paper.Name = name
+	if inv.BSB != "" {
+		paper.BSB = inv.BSB
+	}
+	if inv.BankAccount != "" {
+		paper.Account = inv.BankAccount
+	}
+
 	extracted := domain.ExtractedInvoice{
-		SupplierName:    supplier.Name,
+		SupplierName:    name,
 		InvoiceNumber:   inv.Number,
 		IssueDate:       inv.Date,
 		Description:     inv.Description,
@@ -289,7 +328,7 @@ func buildInvoice(inv demoInvoice, client demoClient, supplier demoSupplier) (do
 		extracted.BuyerABN = formatABN(client.ABN)
 	}
 
-	source := renderSource(inv, client, supplier, docGST, docTotal, showABN, showBuyer, taxInvoice)
+	source := renderSource(inv, client, paper, docGST, docTotal, showABN, showBuyer, taxInvoice)
 	gt := domain.GroundTruth{
 		ExtractedInvoice: extracted,
 		SeededErrors:     inv.Seeded,
@@ -338,6 +377,12 @@ func renderSource(inv demoInvoice, client demoClient, supplier demoSupplier, gst
 	}
 	fmt.Fprintf(&b, "Account: %s\n", inv.Account)
 	fmt.Fprintf(&b, "Tax code: %s\n", inv.Tax)
+	if supplier.BSB != "" {
+		fmt.Fprintf(&b, "BSB: %s\n", supplier.BSB)
+	}
+	if supplier.Account != "" {
+		fmt.Fprintf(&b, "Bank account: %s\n", supplier.Account)
+	}
 	if inv.Note != "" {
 		fmt.Fprintf(&b, "\n%s\n", inv.Note)
 	}
@@ -420,7 +465,10 @@ func writeABNMirror(path string, suppliers []demoSupplier, clients []demoClient)
 		entries = append(entries, e)
 	}
 	for _, s := range suppliers {
-		e := entry{ABN: s.ABN, EntityName: s.Name, Active: true, GSTRegistered: true, GSTEffectiveFrom: &from}
+		e := entry{ABN: s.ABN, EntityName: s.Name, Active: !s.Cancelled, GSTRegistered: !s.Cancelled, GSTEffectiveFrom: &from}
+		if s.Cancelled {
+			e.GSTEffectiveFrom = nil
+		}
 		if s.GSTTo != "" {
 			to := s.GSTTo
 			e.GSTEffectiveTo = &to

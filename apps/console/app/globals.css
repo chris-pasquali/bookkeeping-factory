@@ -140,6 +140,17 @@ main {
   border-color: color-mix(in srgb, var(--fail) 50%, var(--line));
 }
 
+.badge.fraud {
+  color: #fff;
+  background: #7a2e24;
+  border-color: #7a2e24;
+}
+
+.badge.warn {
+  color: #f0d48a;
+  border-color: color-mix(in srgb, #f0d48a 55%, var(--line));
+}
+
 .detail {
   padding: 1rem;
   display: grid;
@@ -334,6 +345,10 @@ dd.mismatch {
 .check.bad {
   border-color: color-mix(in srgb, var(--fail) 65%, var(--line));
   background: color-mix(in srgb, var(--fail) 8%, transparent);
+}
+
+.check.warn {
+  border-color: color-mix(in srgb, #f0d48a 55%, var(--line));
 }
 
 .check .title {

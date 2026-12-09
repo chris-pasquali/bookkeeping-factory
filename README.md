@@ -9,7 +9,8 @@ Phase 0 spike + Phase 1 skeleton (Xero-first `ap_extraction` / `gst_review` / `b
 - No lodge / pay / finalise code paths or OAuth scopes (CI conformance fails the build if they appear)
 - TFNs are tokenised at ingest; the LLM gateway **fails** any call containing a TFN
 - Arithmetic is done by the Checks Engine, never by a model. Australian GST is 10% of the ex-GST amount (1/11 of the GST-inclusive total). GST-free (`FRE`) and BAS Excluded lines must have zero GST, and ex-GST + GST must equal the total.
-- Failures on arithmetic / ABN / duplicate checks **block** (no “ask a bigger model”)
+- Fraud checks (`CHK-FRAUD-*`) are deterministic too. A model never decides them. Supplier bank details are compared as vault tokens; raw BSB and account numbers are not stored and are not sent to a model.
+- Failures on arithmetic / ABN / duplicate checks **block** (no “ask a bigger model”). Blocking fraud flags block as well. A warn is shown and does not block.
 - No secrets in git — use `.env` from `.env.example`
 
 ## Stack
@@ -33,7 +34,7 @@ make demo          # terminal 1 — sample firm on :8080
 make run-console   # terminal 2 — review console on :3000
 ```
 
-Open http://localhost:3000. The sample is three Australian clients (a Sydney consultancy, a Melbourne cafe group, a Brisbane law firm) and 20 November 2026 supplier bills: clean tax invoices, a GST-free food bill, a BAS-excluded stamp duty bill, and one example of each check failure.
+Open http://localhost:3000. The sample is three Australian clients (a Sydney consultancy, a Melbourne cafe group, a Brisbane law firm) and 26 supplier bills: clean tax invoices, a GST-free food bill, a BAS-excluded stamp duty bill, one example of each Phase 0 check failure, and six fraud cases (a changed-BSB letter, a lookalike supplier, an ABN name that does not match ABN Lookup, a cancelled ABN charging GST, a near-duplicate, and a split just under the approval threshold).
 
 `make up` and `make migrate` need a local Docker engine and are not used by this demo. `make test`, `make scorecard`, and `make lint` do not need Docker.
 
@@ -68,12 +69,34 @@ fixtures/              Golden/broken checks, synthetic invoices, ABN mirror, TFN
 docs/                  Copied design + build plan
 ```
 
+## Fraud checks
+
+The Checks Engine compares each bill with that client's supplier master and payment history. Nothing is decided by a model.
+
+| Check | Severity | What it catches |
+|---|---|---|
+| `CHK-FRAUD-BANK` | block | BSB or account token differs from the supplier master or an earlier bill |
+| `CHK-FRAUD-REMIT` | block | Payment-instruction text ("new bank details", "urgent payment") |
+| `CHK-FRAUD-LOOKALIKE` | block | Name or ABN close to a different supplier on this client's master |
+| `CHK-FRAUD-ABNNAME` | block | Invoice name does not match the ABN Lookup entity name |
+| `CHK-FRAUD-ABNSTATUS` | block | ABN cancelled, or GST charged by a supplier who is not GST-registered |
+| `CHK-FRAUD-NEARDUP` | block | Same supplier and amount with a different invoice number, or the same invoice number on another supplier |
+| `CHK-FRAUD-SPLIT` | block | Bills just under `FRAUD_APPROVAL_THRESHOLD` (default $1,000) from the same supplier within 14 days |
+| `CHK-FRAUD-NEW` | warn | First bill from a supplier who is not on this client's master |
+| `CHK-FRAUD-AMOUNT` | warn | Total is at least 3× or at most a quarter of the supplier's usual amount |
+| `CHK-FRAUD-ROUND` | warn | Total is an exact hundred dollars and at least $1,000 |
+| `CHK-FRAUD-DATE` | block if the date is in the future; otherwise warn | Future date, or a weekend or national public holiday when the supplier's history is weekdays |
+
+Blocking fraud flags cannot be batch-approved. Override and approve asks for a reason and an attestation, writes both to the audit trail, and stages a draft. It does not pay.
+
+Supplier master and payment history live in the in-memory store and in `migrations/003_supplier_master.sql`. Every row is keyed by `client_id`. Bank columns are vault tokens.
+
 ## Scorecard
 
 `make scorecard` reports:
 
 1. Field-level extraction accuracy vs hand labels  
-2. Seeded GST / ABN / duplicate error catch rate  
+2. Seeded GST / ABN / duplicate / fraud error catch rate  
 3. Median review seconds per item (simulated + recorded from console)  
 4. TFN-leak store scan (must be zero outside the vault)
 

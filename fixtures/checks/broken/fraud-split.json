@@ -1,0 +1,34 @@
+{
+  "expect_fail": "CHK-FRAUD-SPLIT",
+  "suppliers": [
+    {
+      "Name": "Acme Pty Ltd",
+      "ABN": "51824753556",
+      "TypicalAmount": "900.00"
+    }
+  ],
+  "history": [
+    {
+      "SupplierABN": "51824753556",
+      "SupplierName": "Acme Pty Ltd",
+      "InvoiceNumber": "ES-71",
+      "Amount": "910.00",
+      "IssueDate": "2026-10-12T00:00:00Z"
+    }
+  ],
+  "invoice": {
+    "supplier_name": "Acme Pty Ltd",
+    "supplier_abn": "51 824 753 556",
+    "invoice_number": "ES-88",
+    "issue_date": "2026-10-15",
+    "description": "Second bill under the limit",
+    "line_amount_ex_gst": "800.00",
+    "gst_amount": "80.00",
+    "total_inc_gst": "880.00",
+    "buyer_name": "Pilot Co",
+    "account_code": "400",
+    "tax_code": "GST",
+    "is_tax_invoice": true,
+    "currency": "AUD"
+  }
+}

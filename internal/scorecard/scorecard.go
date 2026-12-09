@@ -18,6 +18,7 @@ import (
 	"github.com/chris-pasquali/bookkeeping-factory/internal/extract"
 	"github.com/chris-pasquali/bookkeeping-factory/internal/pipeline"
 	"github.com/chris-pasquali/bookkeeping-factory/internal/store"
+	"github.com/chris-pasquali/bookkeeping-factory/internal/synth"
 	"github.com/chris-pasquali/bookkeeping-factory/internal/tfn"
 	"github.com/shopspring/decimal"
 )
@@ -34,6 +35,10 @@ type Report struct {
 	TFNLeaks             int                `json:"tfn_leaks"`
 	TFNLeakSamples       []string           `json:"tfn_leak_samples,omitempty"`
 	DraftBillsStaged     int                `json:"draft_bills_staged"`
+	FraudCases           int                `json:"fraud_cases"`
+	FraudCaught          int                `json:"fraud_caught"`
+	FraudMissed          int                `json:"fraud_missed"`
+	FraudMissedIDs       []string           `json:"fraud_missed_ids,omitempty"`
 	Pass                 bool               `json:"pass"`
 	Notes                []string           `json:"notes"`
 }
@@ -58,6 +63,9 @@ func Run(fixturesDir string) (Report, error) {
 
 	mem := store.NewMemory()
 	vault := tfn.NewVault("scorecard-dev-key")
+	if err := synth.InstallSupplierMaster(mem, vault); err != nil {
+		return Report{}, err
+	}
 	fakeXero := xero.NewFake()
 	ap := &pipeline.AP{
 		Store:     mem,
@@ -79,6 +87,9 @@ func Run(fixturesDir string) (Report, error) {
 
 	seeded := 0
 	caught := 0
+	fraudCases := 0
+	fraudCaught := 0
+	var fraudMissed []string
 	var reviewSecs []float64
 
 	// Build prior index for dup checks: process in fixture order, keeping staged clean items as priors.
@@ -103,15 +114,9 @@ func Run(fixturesDir string) (Report, error) {
 		item.GroundTruth = &gt
 
 		// Re-run checks with corpus priors for fair dup detection.
+		// Fraud inputs (master, history, bank tokens) come from this client only.
 		priors := priorsFromTruths(truths[:i])
-		results := eng.RunAll(checks.Context{
-			Invoice:    item.Extraction,
-			ClientID:   gt.ClientID,
-			ABN:        mirror,
-			Chart:      chart{mem},
-			PriorBills: priors,
-			Now:        time.Now().UTC(),
-		})
+		results := eng.RunAll(ap.ContextFor(item, priors, time.Now().UTC()))
 		item.CheckResults = results
 		if checks.AnyBlocking(results) {
 			item.Status = "blocked"
@@ -129,6 +134,14 @@ func Run(fixturesDir string) (Report, error) {
 			seeded++
 			if caughtSeeded(results, gt.SeededErrors) {
 				caught++
+			}
+		}
+		if ids := fraudSeedIDs(gt.SeededErrors); len(ids) > 0 {
+			fraudCases++
+			if caughtSeeded(results, ids) {
+				fraudCaught++
+			} else {
+				fraudMissed = append(fraudMissed, gt.FixtureID+": "+strings.Join(ids, ","))
 			}
 		}
 
@@ -182,23 +195,23 @@ func Run(fixturesDir string) (Report, error) {
 		TFNLeaks:             len(leaks),
 		TFNLeakSamples:       leaks,
 		DraftBillsStaged:     len(fakeXero.Bills()),
+		FraudCases:           fraudCases,
+		FraudCaught:          fraudCaught,
+		FraudMissed:          fraudCases - fraudCaught,
+		FraudMissedIDs:       fraudMissed,
 		Notes: []string{
 			"Extractor backend: mock (deterministic sidecars)",
 			"Xero connector: fake (set XERO_* for live)",
 			"ABN Lookup: local mirror",
+			"Fraud checks: deterministic, no model, bank details compared as tokens",
 		},
 	}
 	rep.Pass = rep.SeededErrorCatchRate >= 1.0 &&
 		rep.TFNLeaks == 0 &&
 		rep.MedianReviewSeconds < 10 &&
-		rep.FieldAccuracy >= 0.99
+		rep.FieldAccuracy >= 0.99 &&
+		rep.FraudMissed == 0
 	return rep, nil
-}
-
-type chart struct{ s *store.Memory }
-
-func (c chart) Get(clientID, code string) (domain.Account, bool) {
-	return c.s.GetAccount(clientID, code)
 }
 
 func compareFields(got, want domain.ExtractedInvoice, fields []string, hits, total map[string]int) {
@@ -239,18 +252,28 @@ func fieldEqual(got, want domain.ExtractedInvoice, f string) bool {
 func decEq(a, b decimal.Decimal) bool { return a.Equal(b) }
 
 func caughtSeeded(results []domain.CheckResult, expect []string) bool {
-	failed := map[string]bool{}
+	hit := map[string]bool{}
 	for _, r := range results {
-		if r.Verdict == domain.VerdictFail {
-			failed[r.CheckID] = true
+		if r.Verdict == domain.VerdictFail || r.Verdict == domain.VerdictWarn {
+			hit[r.CheckID] = true
 		}
 	}
 	for _, e := range expect {
-		if !failed[e] {
+		if !hit[e] {
 			return false
 		}
 	}
 	return true
+}
+
+func fraudSeedIDs(seeds []string) []string {
+	var out []string
+	for _, s := range seeds {
+		if strings.HasPrefix(s, "CHK-FRAUD-") {
+			out = append(out, s)
+		}
+	}
+	return out
 }
 
 func priorsFromTruths(prev []domain.GroundTruth) []checks.PriorBill {
@@ -309,6 +332,8 @@ func FormatHuman(r Report) string {
   median review seconds: %.2f
   TFN leaks:             %d
   draft bills staged:    %d
+  fraud cases:           %d / %d caught (%d missed)
 `, status, r.InvoiceCount, r.FieldAccuracy*100, r.SeededErrorsCaught, r.SeededErrorCount,
-		r.SeededErrorCatchRate*100, r.MedianReviewSeconds, r.TFNLeaks, r.DraftBillsStaged)
+		r.SeededErrorCatchRate*100, r.MedianReviewSeconds, r.TFNLeaks, r.DraftBillsStaged,
+		r.FraudCaught, r.FraudCases, r.FraudMissed)
 }

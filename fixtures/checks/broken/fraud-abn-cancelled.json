@@ -1,0 +1,18 @@
+{
+  "expect_fail": "CHK-FRAUD-ABNSTATUS",
+  "invoice": {
+    "supplier_name": "Cancelled Supplies Pty Ltd",
+    "supplier_abn": "51 000 001 684",
+    "invoice_number": "CX-100",
+    "issue_date": "2026-10-15",
+    "description": "Office consumables",
+    "line_amount_ex_gst": "100.00",
+    "gst_amount": "10.00",
+    "total_inc_gst": "110.00",
+    "buyer_name": "Pilot Co",
+    "account_code": "400",
+    "tax_code": "GST",
+    "is_tax_invoice": true,
+    "currency": "AUD"
+  }
+}

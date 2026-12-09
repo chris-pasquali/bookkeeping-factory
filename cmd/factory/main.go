@@ -22,7 +22,9 @@ import (
 	"github.com/chris-pasquali/bookkeeping-factory/internal/intake"
 	"github.com/chris-pasquali/bookkeeping-factory/internal/pipeline"
 	"github.com/chris-pasquali/bookkeeping-factory/internal/store"
+	"github.com/chris-pasquali/bookkeeping-factory/internal/synth"
 	"github.com/chris-pasquali/bookkeeping-factory/internal/tfn"
+	"github.com/shopspring/decimal"
 )
 
 const defaultClientID = "01JBKFAC000000000000000101"
@@ -107,14 +109,25 @@ func newServer() (*server, error) {
 	if u := strings.TrimSpace(os.Getenv("OCR_HTTP_URL")); u != "" {
 		ocr = intake.HTTP{URL: u, Client: http.DefaultClient}
 	}
+	if err := synth.InstallSupplierMaster(st, vault); err != nil {
+		return nil, err
+	}
+	var threshold decimal.Decimal
+	if raw := strings.TrimSpace(os.Getenv("FRAUD_APPROVAL_THRESHOLD")); raw != "" {
+		threshold, err = decimal.NewFromString(raw)
+		if err != nil {
+			return nil, fmt.Errorf("FRAUD_APPROVAL_THRESHOLD: %w", err)
+		}
+	}
 	ap := &pipeline.AP{
-		Store:       st,
-		Extractor:   extract.FromEnv(gw),
-		Checks:      checks.NewEngine(),
-		ABN:         &abnconn.LiveClient{GUID: os.Getenv("ABN_LOOKUP_GUID"), BaseURL: os.Getenv("ABN_LOOKUP_BASE_URL"), Fallback: mirror, HTTP: http.DefaultClient},
-		Xero:        xeroConn,
-		Vault:       vault,
-		ReviewerTPB: os.Getenv("FACTORY_REVIEWER_TPB"),
+		Store:             st,
+		Extractor:         extract.FromEnv(gw),
+		Checks:            checks.NewEngine(),
+		ABN:               &abnconn.LiveClient{GUID: os.Getenv("ABN_LOOKUP_GUID"), BaseURL: os.Getenv("ABN_LOOKUP_BASE_URL"), Fallback: mirror, HTTP: http.DefaultClient},
+		Xero:              xeroConn,
+		Vault:             vault,
+		ReviewerTPB:       os.Getenv("FACTORY_REVIEWER_TPB"),
+		ApprovalThreshold: threshold,
 	}
 	if live, ok := xeroConn.(*xero.Live); ok && live.Authorised() {
 		accounts, err := live.SyncAccounts(context.Background())

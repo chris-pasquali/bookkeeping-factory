@@ -500,6 +500,20 @@ func ScanForLeaks(texts []string) []string {
 	return leaks
 }
 
+// ExtractBankTokens returns the first BSB token and the first account token in text.
+// The values are vault tokens, not the account numbers.
+func ExtractBankTokens(text string) (bsb, acct string) {
+	for _, m := range tokenRE.FindAllString(text, -1) {
+		switch {
+		case bsb == "" && strings.HasPrefix(m, BSBPrefix):
+			bsb = m
+		case acct == "" && strings.HasPrefix(m, AcctPrefix):
+			acct = m
+		}
+	}
+	return bsb, acct
+}
+
 // PlaintextBank reports labelled BSB or account numbers still in text.
 func PlaintextBank(text string) bool {
 	cleaned := tokenRE.ReplaceAllString(text, "")

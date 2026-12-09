@@ -67,13 +67,14 @@ type ReviewDecision struct {
 
 // AP processes documents → tokenise → extract → checks → review queue.
 type AP struct {
-	Store       store.Store
-	Extractor   extract.Extractor
-	Checks      *checks.Engine
-	ABN         checks.ABNLookup
-	Xero        xero.Connector
-	Vault       *tfn.Vault
-	ReviewerTPB string
+	Store             store.Store
+	Extractor         extract.Extractor
+	Checks            *checks.Engine
+	ABN               checks.ABNLookup
+	Xero              xero.Connector
+	Vault             *tfn.Vault
+	ReviewerTPB       string
+	ApprovalThreshold decimal.Decimal
 }
 
 func (p *AP) IngestDocument(ctx context.Context, clientID, caseID string, doc extract.Document) (domain.Item, error) {
@@ -262,6 +263,93 @@ func (p *AP) Recode(ctx context.Context, itemID string, edit FieldEdit) (domain.
 	return it, nil
 }
 
+// OverrideFraud approves one bill that is blocked only by fraud checks.
+// It requires a reason and an attestation, records both on the audit trail,
+// then stages a draft. It does not pay, lodge, or finalise.
+func (p *AP) OverrideFraud(ctx context.Context, itemID, approverID, reason, note string, attested bool) (domain.ApprovalRecord, error) {
+	if !attested {
+		return domain.ApprovalRecord{}, statusErr(400, "attestation is required to override a fraud flag")
+	}
+	reason = strings.TrimSpace(reason)
+	if reason == "" {
+		return domain.ApprovalRecord{}, statusErr(400, "a reason is required to override a fraud flag")
+	}
+	it, ok := p.Store.GetItem(itemID)
+	if !ok {
+		return domain.ApprovalRecord{}, statusErr(404, "item not found")
+	}
+	if it.Status == "staged" || it.Status == "approved" {
+		return domain.ApprovalRecord{}, statusErr(409, "item is already staged")
+	}
+	results := p.runChecks(it)
+	it.CheckResults = results
+	var fraudIDs []string
+	var other []string
+	for _, c := range results {
+		if !c.Blocks() {
+			continue
+		}
+		if strings.HasPrefix(c.CheckID, "CHK-FRAUD-") {
+			fraudIDs = append(fraudIDs, c.CheckID)
+			continue
+		}
+		other = append(other, c.CheckID)
+	}
+	if len(fraudIDs) == 0 {
+		return domain.ApprovalRecord{}, statusErr(400, "item has no blocking fraud flag to override")
+	}
+	if len(other) > 0 {
+		return domain.ApprovalRecord{}, statusErr(400, "other checks still block this item: "+strings.Join(other, ", "))
+	}
+	if err := p.Store.UpsertItem(it); err != nil {
+		return domain.ApprovalRecord{}, err
+	}
+	if approverID == "" {
+		approverID = "operator"
+	}
+	sum, err := renderedPayloadHash([]domain.Item{it})
+	if err != nil {
+		return domain.ApprovalRecord{}, err
+	}
+	note = strings.TrimSpace(note)
+	approval := domain.ApprovalRecord{
+		ID:                    ulid.Make().String(),
+		ClientID:              it.ClientID,
+		CaseID:                it.CaseID,
+		ItemIDs:               []string{it.ID},
+		ApproverID:            approverID,
+		ApproverRole:          "bookkeeper",
+		TPBRegistration:       p.ReviewerTPB,
+		Decision:              "fraud_override",
+		Note:                  note,
+		Reason:                reason,
+		RenderedPayloadSHA256: sum,
+		Attested:              true,
+		ApprovedAt:            time.Now().UTC(),
+	}
+	if err := p.Store.SaveApproval(approval); err != nil {
+		return domain.ApprovalRecord{}, err
+	}
+	it.DecisionReason = reason
+	it.DecisionNote = note
+	if err := p.Store.UpsertItem(it); err != nil {
+		return domain.ApprovalRecord{}, err
+	}
+	if _, err := p.Store.AppendProvenance(it.ID, it.ClientID, map[string]any{
+		"event":       "fraud_override",
+		"decision":    "fraud_override",
+		"reason":      reason,
+		"note":        note,
+		"attested":    true,
+		"reviewer_id": approverID,
+		"checks":      fraudIDs,
+		"approval":    approval.ID,
+	}); err != nil {
+		return domain.ApprovalRecord{}, err
+	}
+	return p.stageAll(ctx, approval, []domain.Item{it})
+}
+
 // Decide records reject, defer, or query-client. It does not stage a bill.
 func (p *AP) Decide(ctx context.Context, itemID string, decision ReviewDecision) (domain.Item, error) {
 	var status string
@@ -418,14 +506,71 @@ func (p *AP) stageAll(ctx context.Context, approval domain.ApprovalRecord, items
 }
 
 func (p *AP) runChecks(it domain.Item) []domain.CheckResult {
-	return p.Checks.RunAll(checks.Context{
-		Invoice:    it.Extraction,
-		ClientID:   it.ClientID,
-		ABN:        p.ABN,
-		Chart:      chartAdapter{p.Store},
-		PriorBills: p.priorBills(it.ClientID, it.ID),
-		Now:        time.Now().UTC(),
-	})
+	return p.Checks.RunAll(p.ContextFor(it, p.priorBills(it.ClientID, it.ID), time.Time{}))
+}
+
+// ContextFor builds the deterministic check inputs for one item.
+// priors replace the queue priors when the caller already has them (the scorecard).
+// Supplier master and payment history always come from this item's client only.
+func (p *AP) ContextFor(it domain.Item, priors []checks.PriorBill, now time.Time) checks.Context {
+	if now.IsZero() {
+		now = time.Now().UTC()
+	}
+	bsb, acct := tfn.ExtractBankTokens(it.SourceText)
+	return checks.Context{
+		Invoice:           it.Extraction,
+		ClientID:          it.ClientID,
+		ABN:               p.ABN,
+		Chart:             chartAdapter{p.Store},
+		PriorBills:        priors,
+		History:           p.paymentHistory(it.ClientID),
+		Suppliers:         p.supplierRefs(it.ClientID),
+		SourceText:        it.SourceText,
+		BankBSBToken:      bsb,
+		BankAccountToken:  acct,
+		ApprovalThreshold: p.approvalThreshold(),
+		Now:               now,
+	}
+}
+
+func (p *AP) approvalThreshold() decimal.Decimal {
+	if p.ApprovalThreshold.IsPositive() {
+		return p.ApprovalThreshold
+	}
+	return decimal.NewFromInt(1000)
+}
+
+func (p *AP) supplierRefs(clientID string) []checks.SupplierRef {
+	rows := p.Store.ListSuppliers(clientID)
+	out := make([]checks.SupplierRef, 0, len(rows))
+	for _, s := range rows {
+		out = append(out, checks.SupplierRef{
+			Name:          s.Name,
+			ABN:           s.ABN,
+			BSBToken:      s.BSBToken,
+			AccountToken:  s.AccountToken,
+			TypicalAmount: s.TypicalAmount,
+			PaymentCount:  s.PaymentCount,
+		})
+	}
+	return out
+}
+
+func (p *AP) paymentHistory(clientID string) []checks.PriorBill {
+	rows := p.Store.ListSupplierPayments(clientID)
+	out := make([]checks.PriorBill, 0, len(rows))
+	for _, pay := range rows {
+		out = append(out, checks.PriorBill{
+			SupplierABN:   pay.SupplierABN,
+			SupplierName:  pay.SupplierName,
+			InvoiceNumber: pay.InvoiceNumber,
+			Amount:        pay.Amount,
+			IssueDate:     pay.IssueDate,
+			BSBToken:      pay.BSBToken,
+			AccountToken:  pay.AccountToken,
+		})
+	}
+	return out
 }
 
 func (p *AP) priorBills(clientID, excludeID string) []checks.PriorBill {
@@ -447,11 +592,15 @@ func (p *AP) priorBills(clientID, excludeID string) []checks.PriorBill {
 		if amount.IsZero() {
 			amount = it.Extraction.LineAmountExGST.Add(it.Extraction.GSTAmount)
 		}
+		bsb, acct := tfn.ExtractBankTokens(it.SourceText)
 		out = append(out, checks.PriorBill{
 			SupplierABN:   it.Extraction.SupplierABN,
+			SupplierName:  it.Extraction.SupplierName,
 			InvoiceNumber: it.Extraction.InvoiceNumber,
 			Amount:        amount,
 			IssueDate:     d,
+			BSBToken:      bsb,
+			AccountToken:  acct,
 		})
 	}
 	return out

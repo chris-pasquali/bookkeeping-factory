@@ -26,8 +26,8 @@ func TestDemoCorpusIsARealisticFirm(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if n != 20 {
-		t.Fatalf("demo corpus has %d invoices, want 20", n)
+	if n != 26 {
+		t.Fatalf("demo corpus has %d invoices, want 26", n)
 	}
 
 	var manifest struct {
@@ -84,7 +84,11 @@ func TestDemoCorpusIsARealisticFirm(t *testing.T) {
 			seenChecks[id] = true
 		}
 	}
-	for _, id := range []string{"CHK-INV-FIELDS", "CHK-INV-1000", "CHK-GST-ARITH", "CHK-GST-ABN", "CHK-DUP-PAYMENT", "CHK-ACCT-VALID"} {
+	for _, id := range []string{
+		"CHK-INV-FIELDS", "CHK-INV-1000", "CHK-GST-ARITH", "CHK-GST-ABN", "CHK-DUP-PAYMENT", "CHK-ACCT-VALID",
+		"CHK-FRAUD-BANK", "CHK-FRAUD-LOOKALIKE", "CHK-FRAUD-ABNNAME", "CHK-FRAUD-ABNSTATUS",
+		"CHK-FRAUD-NEARDUP", "CHK-FRAUD-SPLIT", "CHK-FRAUD-REMIT", "CHK-FRAUD-AMOUNT", "CHK-FRAUD-ROUND", "CHK-FRAUD-DATE",
+	} {
 		if !seenChecks[id] {
 			t.Fatalf("corpus has no %s example", id)
 		}
@@ -95,13 +99,28 @@ func TestDemoCorpusIsARealisticFirm(t *testing.T) {
 		t.Fatal(err)
 	}
 	mem := store.NewMemory()
+	vault := tfn.NewVault("demo-corpus-test")
+	if err := InstallSupplierMaster(mem, vault); err != nil {
+		t.Fatal(err)
+	}
+	for _, s := range mem.ListSuppliers(clientRedgum) {
+		if strings.Contains(s.Name, "Northside") {
+			t.Fatalf("Redgum supplier list includes Harbour supplier %s", s.Name)
+		}
+		if s.BSBToken != "" && !strings.HasPrefix(s.BSBToken, "bsb:") {
+			t.Fatalf("supplier master stored a raw BSB: %s", s.BSBToken)
+		}
+	}
+	if len(mem.ListSuppliers("")) != 0 || len(mem.ListSupplierPayments("")) != 0 {
+		t.Fatal("empty client id must not list another client's suppliers")
+	}
 	ap := &pipeline.AP{
 		Store:     mem,
 		Extractor: extract.MockExtractor{},
 		Checks:    checks.NewEngine(),
 		ABN:       mirror,
 		Xero:      xero.NewFake(),
-		Vault:     tfn.NewVault("demo-corpus-test"),
+		Vault:     vault,
 	}
 
 	var original *domain.GroundTruth
@@ -177,21 +196,40 @@ func TestDemoCorpusIsARealisticFirm(t *testing.T) {
 			if item.Status != "pending_review" {
 				t.Fatalf("%s (%s) status %s, checks %+v", gt.FixtureID, gt.InvoiceNumber, item.Status, item.CheckResults)
 			}
+			for _, c := range item.CheckResults {
+				if strings.HasPrefix(c.CheckID, "CHK-FRAUD-") && c.Verdict != domain.VerdictPass {
+					t.Fatalf("%s clean bill tripped %s: %s", gt.FixtureID, c.CheckID, c.Detail)
+				}
+			}
 			continue
 		}
 		if item.Status != "blocked" {
-			t.Fatalf("%s should be blocked, status %s", gt.FixtureID, item.Status)
+			t.Fatalf("%s should be blocked, status %s checks %+v", gt.FixtureID, item.Status, item.CheckResults)
 		}
-		failed := map[string]bool{}
+		hit := map[string]bool{}
 		for _, c := range item.CheckResults {
-			if c.Verdict == domain.VerdictFail {
-				failed[c.CheckID] = true
+			if c.Verdict == domain.VerdictFail || c.Verdict == domain.VerdictWarn {
+				hit[c.CheckID] = true
+			}
+			if strings.Contains(c.Detail, "032-099") || strings.Contains(c.Detail, "99887766") || strings.Contains(c.Detail, "062-182") {
+				t.Fatalf("%s check evidence contains a raw bank number: %s", gt.FixtureID, c.Detail)
 			}
 		}
 		for _, want := range gt.SeededErrors {
-			if !failed[want] {
-				t.Fatalf("%s expected %s to fail, got %+v", gt.FixtureID, want, item.CheckResults)
+			if !hit[want] {
+				t.Fatalf("%s expected %s to fire, got %+v", gt.FixtureID, want, item.CheckResults)
 			}
+		}
+		if gt.FixtureID == "inv-021" {
+			if strings.Contains(item.SourceText, "032-099") || strings.Contains(item.SourceText, "99887766") {
+				t.Fatalf("raw bank details survived tokenising:\n%s", item.SourceText)
+			}
+			if !strings.Contains(item.SourceText, "bsb:") || !strings.Contains(item.SourceText, "acct:") {
+				t.Fatalf("tokenised bank details missing:\n%s", item.SourceText)
+			}
+		}
+		if hasSeed(gt, "CHK-GST-ABN") && !hit["CHK-FRAUD-ABNSTATUS"] {
+			t.Fatalf("%s should also raise CHK-FRAUD-ABNSTATUS, got %+v", gt.FixtureID, item.CheckResults)
 		}
 		if hasSeed(gt, "CHK-GST-ABN") {
 			var detail string

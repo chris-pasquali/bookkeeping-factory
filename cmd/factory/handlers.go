@@ -81,6 +81,8 @@ func (s *server) handleItem(w http.ResponseWriter, r *http.Request) {
 		s.handleTiming(w, r, itemID)
 	case r.Method == http.MethodPost && action == "decision":
 		s.handleDecision(w, r, itemID)
+	case r.Method == http.MethodPost && action == "fraud-override":
+		s.handleFraudOverride(w, r, itemID)
 	case r.Method == http.MethodPatch && action == "":
 		s.handleRecode(w, r, itemID)
 	case r.Method == http.MethodGet && action == "":
@@ -139,6 +141,25 @@ func (s *server) handleDecision(w http.ResponseWriter, r *http.Request, itemID s
 		return
 	}
 	writeJSON(w, item)
+}
+
+func (s *server) handleFraudOverride(w http.ResponseWriter, r *http.Request, itemID string) {
+	var body struct {
+		Reason     string `json:"reason"`
+		Note       string `json:"note"`
+		Attest     bool   `json:"attest"`
+		ReviewerID string `json:"reviewer_id"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+	approval, err := s.ap.OverrideFraud(r.Context(), itemID, s.reviewer(body.ReviewerID), body.Reason, body.Note, body.Attest)
+	if err != nil {
+		writeErr(w, err)
+		return
+	}
+	writeJSON(w, approval)
 }
 
 func (s *server) handleApprove(w http.ResponseWriter, r *http.Request) {

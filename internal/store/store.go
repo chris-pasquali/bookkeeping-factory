@@ -28,6 +28,12 @@ type Store interface {
 	Client(id string) (domain.Client, bool)
 	ListClients() []domain.Client
 	ActiveConsent(clientID string, at time.Time) (domain.ConsentRev, bool)
+	// Supplier master and payment history are keyed by client_id.
+	// An empty clientID returns nothing, so a caller cannot list every client.
+	ListSuppliers(clientID string) []domain.SupplierMaster
+	UpsertSupplier(s domain.SupplierMaster) error
+	ListSupplierPayments(clientID string) []domain.SupplierPayment
+	AddSupplierPayment(p domain.SupplierPayment) error
 }
 
 var _ Store = (*Memory)(nil)
