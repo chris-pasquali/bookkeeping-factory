@@ -7,6 +7,29 @@ import (
 	"testing"
 )
 
+func TestSupplierMasterMigration(t *testing.T) {
+	b, err := os.ReadFile("../../migrations/003_supplier_master.sql")
+	if err != nil {
+		t.Fatal(err)
+	}
+	sql := strings.ToLower(string(b))
+	for _, needle := range []string{
+		"create table if not exists supplier_master",
+		"create table if not exists supplier_payment",
+		"client_id",
+		"bsb_token",
+		"account_token",
+		"primary key (client_id, supplier_abn)",
+	} {
+		if !strings.Contains(sql, needle) {
+			t.Fatalf("migration missing %s", needle)
+		}
+	}
+	if strings.Contains(sql, "account_number") || strings.Contains(sql, "raw_bsb") {
+		t.Fatal("migration stores a raw bank column")
+	}
+}
+
 func TestAppendOnlyMigration(t *testing.T) {
 	b, err := os.ReadFile("../../migrations/002_append_only.sql")
 	if err != nil {

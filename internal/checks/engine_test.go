@@ -74,6 +74,14 @@ func baseCtx(inv domain.ExtractedInvoice) Context {
 				ABN: "53004085616", EntityName: "Deregistered Co", Active: true,
 				GSTRegistered: false,
 			},
+			"51000001684": {
+				ABN: "51000001684", EntityName: "Cancelled Supplies Pty Ltd", Active: false,
+				GSTRegistered: false,
+			},
+			"51000000680": {
+				ABN: "51000000680", EntityName: "Northside Plumbers & Gas Pty Ltd", Active: true,
+				GSTRegistered: true, GSTEffectiveTo: &end,
+			},
 		},
 		Chart: memChart{
 			"400": {Code: "400", Name: "Advertising", Active: true, AllowedTaxCodes: []string{"GST", "FRE", "BAS Excluded"}},
@@ -123,24 +131,53 @@ func TestBrokenFixturesFailExpectedCheck(t *testing.T) {
 				t.Fatal(err)
 			}
 			var wrap struct {
-				ExpectFail string                  `json:"expect_fail"`
-				Invoice    domain.ExtractedInvoice `json:"invoice"`
-				Prior      []PriorBill             `json:"prior_bills"`
+				ExpectFail       string                  `json:"expect_fail"`
+				ExpectVerdict    string                  `json:"expect_verdict"`
+				Invoice          domain.ExtractedInvoice `json:"invoice"`
+				Prior            []PriorBill             `json:"prior_bills"`
+				History          []PriorBill             `json:"history"`
+				Suppliers        []SupplierRef           `json:"suppliers"`
+				SourceText       string                  `json:"source_text"`
+				BankBSBToken     string                  `json:"bank_bsb_token"`
+				BankAccountToken string                  `json:"bank_account_token"`
+				Now              string                  `json:"now"`
 			}
 			if err := json.Unmarshal(b, &wrap); err != nil {
 				t.Fatal(err)
 			}
 			ctx := baseCtx(wrap.Invoice)
 			ctx.PriorBills = wrap.Prior
+			ctx.History = wrap.History
+			ctx.Suppliers = wrap.Suppliers
+			ctx.SourceText = wrap.SourceText
+			ctx.BankBSBToken = wrap.BankBSBToken
+			ctx.BankAccountToken = wrap.BankAccountToken
+			if wrap.Now != "" {
+				now, err := time.Parse("2006-01-02", wrap.Now)
+				if err != nil {
+					t.Fatal(err)
+				}
+				ctx.Now = now
+			}
 			results := eng.RunAll(ctx)
+			want := wrap.ExpectVerdict
+			if want == "" {
+				want = domain.VerdictFail
+			}
 			found := false
 			for _, r := range results {
-				if r.CheckID == wrap.ExpectFail && r.Verdict == domain.VerdictFail {
+				if r.CheckID == wrap.ExpectFail && r.Verdict == want {
 					found = true
+					if want == domain.VerdictFail && r.Severity != domain.SeverityBlock {
+						t.Fatalf("%s severity %q, want block", r.CheckID, r.Severity)
+					}
+					if want == domain.VerdictWarn && r.Severity != domain.SeverityWarn {
+						t.Fatalf("%s severity %q, want warn", r.CheckID, r.Severity)
+					}
 				}
 			}
 			if !found {
-				t.Fatalf("expected %s to FAIL, got %+v", wrap.ExpectFail, results)
+				t.Fatalf("expected %s to %s, got %+v", wrap.ExpectFail, want, results)
 			}
 		})
 	}

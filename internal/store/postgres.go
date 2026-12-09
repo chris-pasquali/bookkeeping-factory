@@ -17,6 +17,7 @@ import (
 	"github.com/chris-pasquali/bookkeeping-factory/internal/tfn"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/shopspring/decimal"
 )
 
 // Postgres is the pilot store. Provenance and approval rows are insert-only;
@@ -646,6 +647,90 @@ func (p *Postgres) LoadCiphertexts(ctx context.Context) (map[string][]byte, erro
 		out[token] = ct
 	}
 	return out, rows.Err()
+}
+
+func (p *Postgres) ListSuppliers(clientID string) []domain.SupplierMaster {
+	if clientID == "" {
+		return []domain.SupplierMaster{}
+	}
+	rows, err := p.pool.Query(context.Background(), `
+		SELECT name, supplier_abn, bsb_token, account_token, typical_amount::text, payment_count
+		FROM supplier_master WHERE client_id=$1 ORDER BY name`, clientID)
+	if err != nil {
+		return []domain.SupplierMaster{}
+	}
+	defer rows.Close()
+	out := []domain.SupplierMaster{}
+	for rows.Next() {
+		var s domain.SupplierMaster
+		var typical string
+		if err := rows.Scan(&s.Name, &s.ABN, &s.BSBToken, &s.AccountToken, &typical, &s.PaymentCount); err != nil {
+			return out
+		}
+		s.ClientID = clientID
+		s.TypicalAmount, _ = decimal.NewFromString(typical)
+		out = append(out, s)
+	}
+	return out
+}
+
+func (p *Postgres) UpsertSupplier(s domain.SupplierMaster) error {
+	if s.ClientID == "" {
+		return errors.New("supplier client_id is required")
+	}
+	abn := domain.NormaliseABN(s.ABN)
+	if abn == "" {
+		return errors.New("supplier abn is required")
+	}
+	_, err := p.pool.Exec(context.Background(), `
+		INSERT INTO supplier_master (client_id, supplier_abn, name, bsb_token, account_token, typical_amount, payment_count)
+		VALUES ($1,$2,$3,$4,$5,$6,$7)
+		ON CONFLICT (client_id, supplier_abn) DO UPDATE SET
+			name = EXCLUDED.name,
+			bsb_token = EXCLUDED.bsb_token,
+			account_token = EXCLUDED.account_token,
+			typical_amount = EXCLUDED.typical_amount,
+			payment_count = EXCLUDED.payment_count,
+			updated_at = now()`,
+		s.ClientID, abn, s.Name, s.BSBToken, s.AccountToken, s.TypicalAmount.StringFixed(2), s.PaymentCount)
+	return err
+}
+
+func (p *Postgres) ListSupplierPayments(clientID string) []domain.SupplierPayment {
+	if clientID == "" {
+		return []domain.SupplierPayment{}
+	}
+	rows, err := p.pool.Query(context.Background(), `
+		SELECT supplier_name, supplier_abn, invoice_number, amount::text, issue_date, bsb_token, account_token
+		FROM supplier_payment WHERE client_id=$1 ORDER BY issue_date, invoice_number`, clientID)
+	if err != nil {
+		return []domain.SupplierPayment{}
+	}
+	defer rows.Close()
+	out := []domain.SupplierPayment{}
+	for rows.Next() {
+		var pay domain.SupplierPayment
+		var amount string
+		if err := rows.Scan(&pay.SupplierName, &pay.SupplierABN, &pay.InvoiceNumber, &amount, &pay.IssueDate, &pay.BSBToken, &pay.AccountToken); err != nil {
+			return out
+		}
+		pay.ClientID = clientID
+		pay.Amount, _ = decimal.NewFromString(amount)
+		out = append(out, pay)
+	}
+	return out
+}
+
+func (p *Postgres) AddSupplierPayment(pay domain.SupplierPayment) error {
+	if pay.ClientID == "" {
+		return errors.New("payment client_id is required")
+	}
+	_, err := p.pool.Exec(context.Background(), `
+		INSERT INTO supplier_payment (client_id, supplier_abn, supplier_name, invoice_number, amount, issue_date, bsb_token, account_token)
+		VALUES ($1,$2,$3,$4,$5,$6,$7,$8)`,
+		pay.ClientID, domain.NormaliseABN(pay.SupplierABN), pay.SupplierName, pay.InvoiceNumber,
+		pay.Amount.StringFixed(2), pay.IssueDate, pay.BSBToken, pay.AccountToken)
+	return err
 }
 
 func nullIfEmpty(s string) any {

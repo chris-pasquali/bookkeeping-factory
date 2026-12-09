@@ -21,7 +21,9 @@ type Memory struct {
 	items      map[string]domain.Item
 	approvals  map[string]domain.ApprovalRecord
 	provenance []domain.ProvenanceRecord
-	accounts   map[string]map[string]domain.Account // clientID -> code -> acct
+	accounts   map[string]map[string]domain.Account        // clientID -> code -> acct
+	suppliers  map[string]map[string]domain.SupplierMaster // clientID -> abn -> master
+	payments   []domain.SupplierPayment
 	timings    []Timing
 	lastHash   map[string]string // clientID -> last provenance hash
 }
@@ -41,6 +43,7 @@ func NewMemory() *Memory {
 		items:     map[string]domain.Item{},
 		approvals: map[string]domain.ApprovalRecord{},
 		accounts:  map[string]map[string]domain.Account{},
+		suppliers: map[string]map[string]domain.SupplierMaster{},
 		lastHash:  map[string]string{},
 	}
 	m.seedDefaults()
@@ -362,6 +365,76 @@ func (m *Memory) TextsForTFNScan() []string {
 		texts = append(texts, string(b))
 	}
 	return texts
+}
+
+func (m *Memory) ListSuppliers(clientID string) []domain.SupplierMaster {
+	if clientID == "" {
+		return []domain.SupplierMaster{}
+	}
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	out := []domain.SupplierMaster{}
+	for _, s := range m.suppliers[clientID] {
+		out = append(out, s)
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].Name < out[j].Name })
+	return out
+}
+
+func (m *Memory) UpsertSupplier(s domain.SupplierMaster) error {
+	if s.ClientID == "" {
+		return errors.New("supplier client_id is required")
+	}
+	abn := domain.NormaliseABN(s.ABN)
+	if abn == "" {
+		return errors.New("supplier abn is required")
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if _, ok := m.clients[s.ClientID]; !ok {
+		return errors.New("unknown client")
+	}
+	if m.suppliers[s.ClientID] == nil {
+		m.suppliers[s.ClientID] = map[string]domain.SupplierMaster{}
+	}
+	s.ABN = abn
+	m.suppliers[s.ClientID][abn] = s
+	return nil
+}
+
+func (m *Memory) ListSupplierPayments(clientID string) []domain.SupplierPayment {
+	if clientID == "" {
+		return []domain.SupplierPayment{}
+	}
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	out := []domain.SupplierPayment{}
+	for _, p := range m.payments {
+		if p.ClientID == clientID {
+			out = append(out, p)
+		}
+	}
+	sort.Slice(out, func(i, j int) bool {
+		if out[i].IssueDate.Equal(out[j].IssueDate) {
+			return out[i].InvoiceNumber < out[j].InvoiceNumber
+		}
+		return out[i].IssueDate.Before(out[j].IssueDate)
+	})
+	return out
+}
+
+func (m *Memory) AddSupplierPayment(p domain.SupplierPayment) error {
+	if p.ClientID == "" {
+		return errors.New("payment client_id is required")
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if _, ok := m.clients[p.ClientID]; !ok {
+		return errors.New("unknown client")
+	}
+	p.SupplierABN = domain.NormaliseABN(p.SupplierABN)
+	m.payments = append(m.payments, p)
+	return nil
 }
 
 func (m *Memory) Client(id string) (domain.Client, bool) {

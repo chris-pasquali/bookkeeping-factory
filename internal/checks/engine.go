@@ -34,12 +34,16 @@ type ABNStatus struct {
 	GSTEffectiveTo   *time.Time
 }
 
-// PriorBill is used for duplicate detection.
+// PriorBill is one earlier bill for duplicate and fraud checks.
+// Bank fields are vault tokens, never raw BSB or account numbers.
 type PriorBill struct {
 	SupplierABN   string
+	SupplierName  string
 	InvoiceNumber string
 	Amount        decimal.Decimal
 	IssueDate     time.Time
+	BSBToken      string
+	AccountToken  string
 }
 
 // Chart is the account chart for a client.
@@ -48,13 +52,20 @@ type Chart interface {
 }
 
 // Context supplies deterministic inputs for checks.
+// Supplier and bank fields are this client's data only. Bank values are tokens.
 type Context struct {
-	Invoice    domain.ExtractedInvoice
-	ClientID   string
-	ABN        ABNLookup
-	Chart      Chart
-	PriorBills []PriorBill
-	Now        time.Time
+	Invoice           domain.ExtractedInvoice
+	ClientID          string
+	ABN               ABNLookup
+	Chart             Chart
+	PriorBills        []PriorBill
+	History           []PriorBill
+	Suppliers         []SupplierRef
+	SourceText        string
+	BankBSBToken      string
+	BankAccountToken  string
+	ApprovalThreshold decimal.Decimal
+	Now               time.Time
 }
 
 // Engine runs the Phase 0 check suite.
@@ -62,7 +73,8 @@ type Engine struct{}
 
 func NewEngine() *Engine { return &Engine{} }
 
-// RunAll executes the six Phase 0 checks. Failures block.
+// RunAll executes the invoice checks and the fraud checks.
+// A FAIL blocks. A WARN is recorded and does not block.
 func (e *Engine) RunAll(ctx Context) []domain.CheckResult {
 	return []domain.CheckResult{
 		CheckInvFields(ctx.Invoice),
@@ -71,6 +83,17 @@ func (e *Engine) RunAll(ctx Context) []domain.CheckResult {
 		CheckGSTABN(ctx),
 		CheckDupPayment(ctx),
 		CheckAcctValid(ctx),
+		CheckFraudBank(ctx),
+		CheckFraudNewSupplier(ctx),
+		CheckFraudLookalike(ctx),
+		CheckFraudABNName(ctx),
+		CheckFraudABNStatus(ctx),
+		CheckFraudNearDup(ctx),
+		CheckFraudSplit(ctx),
+		CheckFraudAmount(ctx),
+		CheckFraudRound(ctx),
+		CheckFraudDate(ctx),
+		CheckFraudRemit(ctx),
 	}
 }
 
@@ -361,6 +384,7 @@ func fail(id, detail string, computed, expected map[string]any) domain.CheckResu
 	return domain.CheckResult{
 		CheckID:  id,
 		Verdict:  domain.VerdictFail,
+		Severity: domain.SeverityBlock,
 		Detail:   detail,
 		Computed: computed,
 		Expected: expected,

@@ -17,6 +17,14 @@ const (
 const (
 	VerdictPass = "pass"
 	VerdictFail = "FAIL"
+	VerdictWarn = "WARN"
+)
+
+// Severity says whether a failing check stops approval.
+// A warn is shown and stays on the audit record; it does not block.
+const (
+	SeverityBlock = "block"
+	SeverityWarn  = "warn"
 )
 
 // ExtractedInvoice is the constrained schema every extractor must produce.
@@ -52,13 +60,42 @@ type GroundTruth struct {
 type CheckResult struct {
 	CheckID  string         `json:"check_id"`
 	Verdict  string         `json:"verdict"`
+	Severity string         `json:"severity,omitempty"` // block or warn; empty block-equivalent on FAIL
 	Computed map[string]any `json:"computed,omitempty"`
 	Expected map[string]any `json:"expected,omitempty"`
 	Detail   string         `json:"detail,omitempty"`
 }
 
 func (c CheckResult) Blocks() bool {
+	if c.Severity == SeverityWarn || c.Verdict == VerdictWarn {
+		return false
+	}
 	return c.Verdict == VerdictFail
+}
+
+// SupplierMaster is the practice's record of a supplier for one client.
+// Bank fields are vault tokens. Raw BSB and account numbers are never stored.
+type SupplierMaster struct {
+	ClientID      string          `json:"client_id"`
+	Name          string          `json:"name"`
+	ABN           string          `json:"abn"`
+	BSBToken      string          `json:"bsb_token,omitempty"`
+	AccountToken  string          `json:"account_token,omitempty"`
+	TypicalAmount decimal.Decimal `json:"typical_amount"`
+	PaymentCount  int             `json:"payment_count"`
+}
+
+// SupplierPayment is one prior bill for a supplier, scoped to a client.
+// Bank fields are vault tokens.
+type SupplierPayment struct {
+	ClientID      string          `json:"client_id"`
+	SupplierName  string          `json:"supplier_name"`
+	SupplierABN   string          `json:"supplier_abn"`
+	InvoiceNumber string          `json:"invoice_number"`
+	Amount        decimal.Decimal `json:"amount"`
+	IssueDate     time.Time       `json:"issue_date"`
+	BSBToken      string          `json:"bsb_token,omitempty"`
+	AccountToken  string          `json:"account_token,omitempty"`
 }
 
 // Item is a reviewable work unit (one invoice / document).
@@ -103,6 +140,7 @@ type ApprovalRecord struct {
 	TPBRegistration       string    `json:"tpb_registration,omitempty"`
 	Decision              string    `json:"decision"`
 	Note                  string    `json:"note,omitempty"`
+	Reason                string    `json:"reason,omitempty"`
 	RenderedPayloadSHA256 string    `json:"rendered_payload_sha256"`
 	Attested              bool      `json:"attested"`
 	ApprovedAt            time.Time `json:"approved_at"`

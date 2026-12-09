@@ -27,6 +27,10 @@ test("console page is keyboard-first review surface", () => {
   assert.match(page, /NEXT_PUBLIC_FACTORY_API_TOKEN/);
   assert.match(page, /Document says/);
   assert.match(page, /Draft only/);
+  assert.match(page, /fraud-badge/);
+  assert.match(page, /fraud-override/);
+  assert.match(page, /CHK-FRAUD-BANK/);
+  assert.match(page, /fraud-panel/);
 });
 
 test("no lodge/pay/finalise in console sources", () => {

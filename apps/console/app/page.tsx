@@ -5,6 +5,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 type CheckResult = {
   check_id: string;
   verdict: string;
+  severity?: string;
   detail?: string;
   computed?: Record<string, unknown>;
   expected?: Record<string, unknown>;
@@ -99,6 +100,8 @@ const REASONS = [
   "duplicate",
   "extraction-error",
   "needs-client-info",
+  "supplier-confirmed",
+  "not-fraud",
   "other",
 ];
 
@@ -129,6 +132,17 @@ const CHECK_LABEL: Record<string, string> = {
   "CHK-GST-ABN": "Supplier GST registration",
   "CHK-DUP-PAYMENT": "Duplicate payment",
   "CHK-ACCT-VALID": "Account and tax code",
+  "CHK-FRAUD-BANK": "Bank details changed",
+  "CHK-FRAUD-NEW": "New supplier",
+  "CHK-FRAUD-LOOKALIKE": "Lookalike supplier",
+  "CHK-FRAUD-ABNNAME": "ABN name mismatch",
+  "CHK-FRAUD-ABNSTATUS": "ABN cancelled or not GST-registered",
+  "CHK-FRAUD-NEARDUP": "Near-duplicate invoice",
+  "CHK-FRAUD-SPLIT": "Split under approval threshold",
+  "CHK-FRAUD-AMOUNT": "Unusual amount",
+  "CHK-FRAUD-ROUND": "Round amount",
+  "CHK-FRAUD-DATE": "Weekend, holiday, or future date",
+  "CHK-FRAUD-REMIT": "Payment instruction",
 };
 
 const FACT_LABEL: Record<string, string> = {
@@ -156,6 +170,34 @@ const FACT_LABEL: Record<string, string> = {
   gst_effective_to: "GST registration ended",
   buyer_name_or_abn: "Buyer",
   threshold_applies: "Threshold applies",
+  phrase: "Phrase on the invoice",
+  invoice_bsb_token: "BSB token on this bill",
+  master_bsb_token: "BSB token on the supplier master",
+  history_bsb_token: "BSB token on an earlier bill",
+  invoice_account_token: "Account token on this bill",
+  master_account_token: "Account token on the supplier master",
+  history_account_token: "Account token on an earlier bill",
+  compared: "Compared as",
+  earlier_invoice: "Earlier invoice",
+  matched_supplier: "Similar supplier",
+  matched_abn: "Their ABN",
+  invoice_name: "Name on the invoice",
+  lookup_name: "ABN Lookup name",
+  reason: "Why",
+  this_invoice: "This invoice",
+  other_supplier: "Other supplier",
+  other_abn: "Other ABN",
+  earlier_date: "Earlier date",
+  threshold: "Approval threshold",
+  this_amount: "This total",
+  other_invoices: "Other invoices",
+  other_amounts: "Other totals",
+  combined_amount: "Combined total",
+  typical_amount: "Usual total",
+  ratio: "Times the usual amount",
+  issue_date: "Invoice date",
+  as_of: "Checked as at",
+  weekday_history: "Weekday bills on file",
 };
 
 const EVENT_LABEL: Record<string, string> = {
@@ -164,6 +206,7 @@ const EVENT_LABEL: Record<string, string> = {
   review_decision: "Review decision recorded",
   stage_draft_bill: "Draft bill staged",
   approve_rejected: "Approval refused",
+  fraud_override: "Fraud override recorded",
 };
 
 const MONTHS = [
@@ -194,6 +237,21 @@ const MONEY_KEYS = new Set([
 
 function failedChecks(item: Item): CheckResult[] {
   return (item.check_results ?? []).filter((c) => c.verdict === "FAIL");
+}
+
+function fraudChecks(item: Item): CheckResult[] {
+  return (item.check_results ?? []).filter(
+    (c) => c.check_id.startsWith("CHK-FRAUD-") && (c.verdict === "FAIL" || c.verdict === "WARN"),
+  );
+}
+
+function fraudBlocks(item: Item): boolean {
+  return fraudChecks(item).some((c) => c.verdict === "FAIL");
+}
+
+function canOverrideFraud(item: Item): boolean {
+  const blocking = failedChecks(item);
+  return item.status === "blocked" && blocking.length > 0 && blocking.every((c) => c.check_id.startsWith("CHK-FRAUD-"));
 }
 
 function isClean(item: Item): boolean {
@@ -630,6 +688,38 @@ export default function ReviewPage() {
     );
   }, [applyPatch, current, reason, reviewer]);
 
+  const overrideFraud = useCallback(async () => {
+    if (!current) return;
+    if (!attest) {
+      setError("Tick the attestation before overriding a fraud flag.");
+      return;
+    }
+    if (!reason.trim()) {
+      setError("A reason is required to override a fraud flag.");
+      return;
+    }
+    await recordTiming(current);
+    const res = await fetch(`${API}/api/items/${current.id}/fraud-override`, {
+      method: "POST",
+      headers: apiHeaders(true),
+      body: JSON.stringify({
+        reason,
+        note,
+        attest: true,
+        reviewer_id: reviewer || "operator",
+      }),
+    });
+    if (!res.ok) {
+      setError((await res.text()).trim());
+      return;
+    }
+    setStatus("Override recorded. A draft bill was staged. Nothing was paid.");
+    setAttest(false);
+    setError(null);
+    setStatusFilter("staged");
+    await load();
+  }, [current, attest, reason, note, reviewer, recordTiming, load]);
+
   const decide = useCallback(async (kind: DecisionKind) => {
     if (!current) return;
     if (isStaged(current.status)) {
@@ -806,6 +896,16 @@ export default function ReviewPage() {
                   <span className={`badge ${failed.length ? "fail" : "pass"}`}>
                     {failed.length ? failed.map((c) => checkLabel(c.check_id)).join(", ") : "pass"}
                   </span>
+                  {fraudBlocks(it) && (
+                    <span className="badge fraud" data-testid="fraud-badge">
+                      Fraud
+                    </span>
+                  )}
+                  {!fraudBlocks(it) && fraudChecks(it).length > 0 && (
+                    <span className="badge warn" data-testid="fraud-badge">
+                      Fraud warning
+                    </span>
+                  )}
                   <span className="badge">{STATUS_LABEL[it.status] ?? it.status}</span>
                   <span>{clientName(it.client_id)}</span>
                 </div>
@@ -945,11 +1045,56 @@ export default function ReviewPage() {
               )}
             </div>
 
+            {fraudChecks(current).length > 0 && (
+              <div data-testid="fraud-panel">
+                <span className={`badge ${fraudBlocks(current) ? "fraud" : "warn"}`}>
+                  {fraudBlocks(current) ? "Fraud" : "Fraud warning"}
+                </span>
+                <p>
+                  {fraudBlocks(current)
+                    ? "A blocking fraud flag cannot be batch-approved. An override needs a reason and the attestation, and it is written to the audit trail. Overriding stages a draft. It does not pay the supplier."
+                    : "These fraud warnings do not block approval. Read the evidence before you include the bill in a batch."}
+                </p>
+                {fraudChecks(current).map((c) => (
+                  <div key={c.check_id} className={c.verdict === "FAIL" ? "check bad" : "check warn"}>
+                    <div className="title">
+                      {checkLabel(c.check_id)}{" "}
+                      <span className="meta">{c.severity === "warn" ? "warn" : "block"}</span>
+                    </div>
+                    <div className="meta">{c.check_id}</div>
+                    {c.detail && <div>{c.detail}</div>}
+                    <dl className="facts">
+                      {Object.entries(c.computed ?? {}).map(([key, value]) => (
+                        <FragmentRow key={`f-${key}`} k={key} value={value} />
+                      ))}
+                    </dl>
+                  </div>
+                ))}
+                {canOverrideFraud(current) && (
+                  <div className="actions">
+                    <button
+                      type="button"
+                      className="primary"
+                      data-testid="fraud-override"
+                      disabled={!attest || !reason.trim()}
+                      onClick={() => void overrideFraud()}
+                    >
+                      Override and approve
+                    </button>
+                  </div>
+                )}
+              </div>
+            )}
+
             <div data-testid="check-fail">
-              {failedChecks(current).length === 0 ? (
-                <div className="meta">All six checks passed.</div>
+              {failedChecks(current).filter((c) => !c.check_id.startsWith("CHK-FRAUD-")).length === 0 ? (
+                <div className="meta">
+                  {fraudBlocks(current) ? "Other checks did not block." : "No blocking checks."}
+                </div>
               ) : (
-                failedChecks(current).map((c) => (
+                failedChecks(current)
+                  .filter((c) => !c.check_id.startsWith("CHK-FRAUD-"))
+                  .map((c) => (
                   <div key={c.check_id} className="check bad">
                     <div className="title">{checkLabel(c.check_id)}</div>
                     <div className="meta">{c.check_id}</div>
@@ -967,11 +1112,11 @@ export default function ReviewPage() {
               )}
               <details className="passes">
                 <summary>
-                  {(current.check_results ?? []).filter((c) => c.verdict !== "FAIL").length} checks passed
+                  {(current.check_results ?? []).filter((c) => c.verdict === "pass").length} checks passed
                 </summary>
                 <ul>
                   {(current.check_results ?? [])
-                    .filter((c) => c.verdict !== "FAIL")
+                    .filter((c) => c.verdict === "pass")
                     .map((c) => (
                       <li key={c.check_id}>
                         {checkLabel(c.check_id)} <span className="meta">{c.check_id}</span>

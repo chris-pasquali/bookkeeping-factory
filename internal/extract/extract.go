@@ -123,6 +123,9 @@ func (l LLMExtractor) Extract(ctx context.Context, doc Document) (domain.Extract
 	if tfn.ContainsTFN(doc.Text) {
 		return domain.ExtractedInvoice{}, fmt.Errorf("refusing extract: document still contains TFN — tokenise first")
 	}
+	if tfn.PlaintextBank(doc.Text) {
+		return domain.ExtractedInvoice{}, fmt.Errorf("refusing extract: document still contains a BSB or bank account — tokenise first")
+	}
 	prompt := `Extract a Australian tax invoice into JSON with keys:
 supplier_name, supplier_abn, invoice_number, issue_date, description,
 line_amount_ex_gst, gst_amount, total_inc_gst, buyer_name, buyer_abn,
