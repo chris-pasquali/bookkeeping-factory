@@ -160,3 +160,93 @@ func TestIngestPathStaysInInbox(t *testing.T) {
 		t.Fatalf("escape %d %s", rec.Code, rec.Body.String())
 	}
 }
+
+func TestDerivationsEndpoint(t *testing.T) {
+	s, err := newServer()
+	if err != nil {
+		t.Fatal(err)
+	}
+	from := "2020-01-01"
+	s.ap.ABN = abnconn.NewMirror([]abnconn.Entry{
+		{ABN: "51824753556", EntityName: "Acme", Active: true, GSTRegistered: true, GSTEffectiveFrom: &from},
+	})
+	body, _ := json.Marshal(map[string]any{
+		"client_id": defaultClientID,
+		"text": `TAX INVOICE
+Supplier: Acme Pty Ltd
+ABN: 51 824 753 556
+Invoice: DL-HTTP
+Date: 2026-11-07
+Description: Linen
+ex_gst: 200.00
+gst: 25.00
+total: 225.00
+buyer: Pilot Co
+account: 400
+tax_code: GST
+`,
+	})
+	rec := httptest.NewRecorder()
+	s.handler().ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/api/ingest", bytes.NewReader(body)))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("ingest %d %s", rec.Code, rec.Body.String())
+	}
+	var item domain.Item
+	if err := json.Unmarshal(rec.Body.Bytes(), &item); err != nil {
+		t.Fatal(err)
+	}
+	rec = httptest.NewRecorder()
+	s.handler().ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/items/"+item.ID+"/derivations", nil))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("derivations %d %s", rec.Code, rec.Body.String())
+	}
+	var view struct {
+		SHA256 string `json:"sha256"`
+		Lines  []struct {
+			ID       string `json:"id"`
+			Stated   string `json:"stated"`
+			Computed string `json:"computed"`
+			Formula  string `json:"formula"`
+		} `json:"lines"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &view); err != nil {
+		t.Fatal(err)
+	}
+	if view.SHA256 == "" {
+		t.Fatal("missing derivation hash")
+	}
+	var gstFound bool
+	for _, line := range view.Lines {
+		if line.ID != "gst" {
+			continue
+		}
+		gstFound = true
+		if line.Stated != "25.00" || line.Computed != "20.00" || line.Formula != "round(ex_gst / 10, 2)" {
+			t.Fatalf("gst %+v", line)
+		}
+	}
+	if !gstFound {
+		t.Fatalf("gst line missing: %s", rec.Body.String())
+	}
+	preview, _ := json.Marshal(map[string]any{"line_amount_ex_gst": "200.00", "gst_amount": "20.00", "total_inc_gst": "220.00", "tax_code": "GST"})
+	req := httptest.NewRequest(http.MethodPost, "/api/items/"+item.ID+"/derivations", bytes.NewReader(preview))
+	rec = httptest.NewRecorder()
+	s.handler().ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("preview %d %s", rec.Code, rec.Body.String())
+	}
+	view.Lines = nil
+	if err := json.Unmarshal(rec.Body.Bytes(), &view); err != nil {
+		t.Fatal(err)
+	}
+	for _, line := range view.Lines {
+		if line.ID == "gst" && (line.Stated != "20.00" || line.Computed != "20.00") {
+			t.Fatalf("preview gst %+v", line)
+		}
+	}
+	rec = httptest.NewRecorder()
+	s.handler().ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/items/"+item.ID, nil))
+	if strings.Contains(rec.Body.String(), `"gst_amount":"20`) {
+		t.Fatalf("preview persisted: %s", rec.Body.String())
+	}
+}

@@ -380,3 +380,40 @@ dd.mismatch {
   font-size: 0.8rem;
   line-height: 1.45;
 }
+
+.derivations {
+  overflow-x: auto;
+  margin-top: 0.45rem;
+}
+
+.derivations table {
+  width: 100%;
+  border-collapse: collapse;
+  font-family: var(--mono);
+  font-size: 0.78rem;
+}
+
+.derivations th,
+.derivations td {
+  text-align: left;
+  padding: 0.35rem 0.45rem;
+  border-bottom: 1px solid var(--line);
+  vertical-align: top;
+}
+
+.derivations th {
+  color: var(--muted);
+  font-weight: 600;
+}
+
+.derivations tr.mismatch td {
+  color: var(--fail);
+  font-weight: 700;
+}
+
+.derivations .formula {
+  color: var(--muted);
+  font-weight: 500;
+  font-size: 0.72rem;
+  margin-top: 0.15rem;
+}

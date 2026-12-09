@@ -31,6 +31,11 @@ test("console page is keyboard-first review surface", () => {
   assert.match(page, /fraud-override/);
   assert.match(page, /CHK-FRAUD-BANK/);
   assert.match(page, /fraud-panel/);
+  assert.match(page, /data-testid="derivations"/);
+  assert.match(page, /Checked derivations/);
+  assert.match(page, /\/derivations/);
+  assert.doesNotMatch(page, /function expectedGST/);
+  assert.doesNotMatch(page, /Math\.round\(value \/ 10\)/);
 });
 
 test("no lodge/pay/finalise in console sources", () => {

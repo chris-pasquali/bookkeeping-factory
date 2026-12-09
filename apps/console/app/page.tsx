@@ -66,6 +66,27 @@ type Provenance = {
   created_at?: string;
 };
 
+type DerivationInput = { name: string; value: string };
+type DerivationUnit = "money" | "ratio";
+type DerivationLine = {
+  id: string;
+  label: string;
+  check_id: string;
+  formula: string;
+  inputs: DerivationInput[];
+  stated: string;
+  computed: string;
+  difference: string;
+  match: boolean;
+  unit: DerivationUnit;
+};
+type DerivationView = {
+  item_id: string;
+  lines: DerivationLine[];
+  rendered: string;
+  sha256: string;
+};
+
 type Draft = {
   supplier_name: string;
   supplier_abn: string;
@@ -207,6 +228,7 @@ const EVENT_LABEL: Record<string, string> = {
   stage_draft_bill: "Draft bill staged",
   approve_rejected: "Approval refused",
   fraud_override: "Fraud override recorded",
+  derivation_attested: "Checked derivations recorded",
 };
 
 const MONTHS = [
@@ -358,18 +380,59 @@ function sameMoney(value: string, doc: string): boolean {
   return Math.abs(a - b) < 0.001;
 }
 
-function cents(raw: string): number | null {
-  const t = raw.trim();
-  if (!/^\d+(\.\d{1,2})?$/.test(t)) return null;
-  const [dollars, frac = ""] = t.split(".");
-  return Number(dollars) * 100 + Number((frac + "00").slice(0, 2));
+const MONEY_INPUTS = new Set([
+  "ex_gst",
+  "total",
+  "computed_gst",
+  "amount",
+  "typical_amount",
+  "threshold",
+  "band_low",
+  "combined_amount",
+  "floor",
+  "step",
+  "remainder",
+]);
+
+const INPUT_LABEL: Record<string, string> = {
+  ex_gst: "Ex-GST",
+  total: "Total",
+  tax_code: "Tax code",
+  computed_gst: "Computed GST",
+  amount: "Amount",
+  typical_amount: "Usual amount",
+  high: "High",
+  low: "Low",
+  threshold: "Threshold",
+  band_low: "Band from",
+  combined_amount: "Combined",
+  other_invoices: "Other invoices",
+  floor: "Floor",
+  step: "Step",
+  remainder: "Remainder",
+  buyer_identity: "Buyer",
+};
+
+function formatDerivation(value: string, unit: DerivationUnit): string {
+  if (value === "") return "—";
+  switch (unit) {
+    case "money":
+      return aud(value);
+    case "ratio":
+      return `${value}×`;
+    default: {
+      const neverUnit: never = unit;
+      return neverUnit;
+    }
+  }
 }
 
-function expectedGST(ex: string, tax: string): string | null {
-  if (tax === "FRE" || tax === "BAS Excluded") return "0.00";
-  const value = cents(ex);
-  if (value == null) return null;
-  return (Math.round(value / 10) / 100).toFixed(2);
+function formatInput(input: DerivationInput): string {
+  if (input.value === "unavailable" || input.value === "present" || input.value === "missing") {
+    return input.value;
+  }
+  if (MONEY_INPUTS.has(input.name)) return aud(input.value);
+  return input.value;
 }
 
 function formatFact(key: string, value: unknown): string {
@@ -468,6 +531,8 @@ export default function ReviewPage() {
   const [clients, setClients] = useState<Client[]>([]);
   const [accounts, setAccounts] = useState<Account[]>([]);
   const [provenance, setProvenance] = useState<Provenance[]>([]);
+  const [derivations, setDerivations] = useState<DerivationView | null>(null);
+  const [preview, setPreview] = useState<DerivationView | null>(null);
   const [clientFilter, setClientFilter] = useState("all");
   const [statusFilter, setStatusFilter] = useState("all");
   const [selectedID, setSelectedID] = useState<string | null>(null);
@@ -558,7 +623,49 @@ export default function ReviewPage() {
       .then((res) => (res.ok ? res.json() : []))
       .then((rows: Account[]) => setAccounts(rows))
       .catch(() => setAccounts([]));
-  }, [current?.id, current?.client_id]);
+    let cancelled = false;
+    void fetch(`${API}/api/items/${encodeURIComponent(itemID)}/derivations`, { headers: apiHeaders(false) })
+      .then((res) => (res.ok ? res.json() : null))
+      .then((view: DerivationView | null) => {
+        if (!cancelled) setDerivations(view);
+      })
+      .catch(() => {
+        if (!cancelled) setDerivations(null);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [current?.id, current?.client_id, current?.status, current?.extraction.gst_amount, current?.extraction.total_inc_gst, current?.extraction.line_amount_ex_gst, current?.extraction.tax_code]);
+
+  useEffect(() => {
+    if (!editing || !current) {
+      setPreview(null);
+      return;
+    }
+    const itemID = current.id;
+    let cancelled = false;
+    const handle = window.setTimeout(() => {
+      void fetch(`${API}/api/items/${encodeURIComponent(itemID)}/derivations`, {
+        method: "POST",
+        headers: apiHeaders(true),
+        body: JSON.stringify({
+          line_amount_ex_gst: draft.line_amount_ex_gst,
+          gst_amount: draft.gst_amount,
+          total_inc_gst: draft.total_inc_gst,
+          tax_code: draft.tax_code,
+        }),
+      })
+        .then((res) => (res.ok ? res.json() : null))
+        .then((view: DerivationView | null) => {
+          if (!cancelled && view) setPreview(view);
+        })
+        .catch(() => undefined);
+    }, 200);
+    return () => {
+      cancelled = true;
+      window.clearTimeout(handle);
+    };
+  }, [editing, current, draft.line_amount_ex_gst, draft.gst_amount, draft.total_inc_gst, draft.tax_code]);
 
   useEffect(() => {
     if (editing) accountRef.current?.focus();
@@ -784,13 +891,11 @@ export default function ReviewPage() {
     accounts.find((a) => a.code === current?.extraction.account_code)?.name ?? "";
   const taxOptions = ["GST", "FRE", "BAS Excluded"];
   if (draft.tax_code && !taxOptions.includes(draft.tax_code)) taxOptions.push(draft.tax_code);
-  const gstHint = expectedGST(draft.line_amount_ex_gst, draft.tax_code);
+  const shown = editing && preview ? preview : derivations;
+  const gstLine = shown?.lines.find((line) => line.id === "gst");
+  const buyerLine = shown?.lines.find((line) => line.id === "buyer_threshold");
   const openSeconds = current ? Math.max(0, (now - openedAt.current) / 1000) : 0;
   const clientRecord = clients.find((c) => c.id === current?.client_id);
-  const buyerMissing = current
-    ? !(current.extraction.buyer_name || "").trim() && digits(current.extraction.buyer_abn).length !== 11
-    : false;
-  const totalNumber = Number(current?.extraction.total_inc_gst ?? "");
   const buyerOffClient = Boolean(
     current &&
       clientRecord?.abn &&
@@ -1000,9 +1105,10 @@ export default function ReviewPage() {
                   {current.decision_note ? ` · ${current.decision_note}` : ""}
                 </div>
               )}
-              {buyerMissing && totalNumber >= 1000 && (
+              {buyerLine && !buyerLine.match && (
                 <div className="warn" data-testid="buyer-warning">
-                  Total is {aud(current.extraction.total_inc_gst)} and both the buyer name and ABN are missing.
+                  Total is {formatDerivation(buyerLine.stated, "money")} against the{" "}
+                  {formatDerivation(buyerLine.computed, "money")} buyer threshold, and the buyer name or ABN is missing.
                 </div>
               )}
               {buyerOffClient && (
@@ -1011,6 +1117,12 @@ export default function ReviewPage() {
                 </div>
               )}
             </div>
+
+            <DerivationPanel
+              view={shown}
+              invoice={current.extraction.invoice_number || ""}
+              supplier={current.extraction.supplier_name || ""}
+            />
 
             <div data-testid="staged-bill">
               <strong>Staged bill</strong>
@@ -1212,10 +1324,13 @@ export default function ReviewPage() {
                         ))}
                       </select>
                     </label>
-                    {gstHint && (
+                    {gstLine?.computed && (
                       <div className="meta" data-testid="gst-hint">
-                        Checks Engine expects GST {aud(gstHint)}
-                        {draft.tax_code === "GST" ? " (10% of ex-GST)" : ` for tax code ${draft.tax_code}`}.
+                        Checks Engine expects GST {formatDerivation(gstLine.computed, "money")}
+                        {gstLine.formula === "round(ex_gst / 10, 2)"
+                          ? " (10% of ex-GST)"
+                          : ` (${gstLine.formula})`}
+                        .
                       </div>
                     )}
                     <div className="actions">
@@ -1247,10 +1362,17 @@ export default function ReviewPage() {
                     const extra = [row.record?.decision, row.record?.reason, row.record?.note, row.record?.status]
                       .filter((part) => typeof part === "string" && part !== "")
                       .join(" · ");
+                    const derivationHash =
+                      typeof row.record?.derivation_sha256 === "string" ? row.record.derivation_sha256 : "";
                     return (
                       <li key={`${row.hash ?? idx}`}>
                         <div>{EVENT_LABEL[event] ?? event}</div>
                         {extra && <div className="meta">{extra}</div>}
+                        {derivationHash && (
+                          <div className="meta" data-testid="derivation-hash">
+                            Derivation {derivationHash.slice(0, 12)}
+                          </div>
+                        )}
                         <div className="meta">
                           {row.created_at ? auDateTime(row.created_at) : ""}
                           {row.hash ? ` · ${row.hash.slice(0, 12)}` : ""}
@@ -1269,6 +1391,68 @@ export default function ReviewPage() {
           </div>
         )}
       </section>
+    </div>
+  );
+}
+
+function DerivationPanel(props: { view: DerivationView | null; invoice: string; supplier: string }) {
+  const view = props.view;
+  return (
+    <div data-testid="derivations">
+      <strong>Checked derivations</strong>
+      <div className="meta">
+        {props.supplier || "Invoice"}
+        {props.invoice ? ` · ${props.invoice}` : ""}
+        {" · "}
+        Computed by the API. Approval stores the hash of this table.
+      </div>
+      {!view ? (
+        <div className="meta">Loading the checked figures.</div>
+      ) : (
+        <>
+          <div className="derivations">
+            <table>
+              <thead>
+                <tr>
+                  <th>Figure</th>
+                  <th>Stated</th>
+                  <th>Computed</th>
+                  <th>Difference</th>
+                  <th>Formula</th>
+                  <th>Result</th>
+                </tr>
+              </thead>
+              <tbody>
+                {view.lines.map((line) => (
+                  <tr
+                    key={line.id}
+                    className={line.match ? undefined : "mismatch"}
+                    data-testid={`derivation-${line.id}`}
+                  >
+                    <td>{line.label}</td>
+                    <td>{formatDerivation(line.stated, line.unit)}</td>
+                    <td>{formatDerivation(line.computed, line.unit)}</td>
+                    <td>{line.difference === "" ? "—" : formatDerivation(line.difference, line.unit)}</td>
+                    <td>
+                      <div>{line.formula}</div>
+                      <div className="formula">
+                        {line.inputs
+                          .map((input) => `${INPUT_LABEL[input.name] ?? input.name} ${formatInput(input)}`)
+                          .join(" · ")}
+                      </div>
+                    </td>
+                    <td>{line.match ? "Pass" : "Check"}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+          <div className="meta">
+            Highlighted rows are the ones to check. On a threshold row, difference is the gap to the threshold.
+            {view.sha256 ? ` View ${view.sha256.slice(0, 12)}.` : ""}
+          </div>
+        </>
+      )}
     </div>
   );
 }
