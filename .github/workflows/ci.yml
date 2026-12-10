@@ -37,6 +37,9 @@ jobs:
       - name: Scorecard on synthetic data
         run: go run ./cmd/scorecard -fixtures fixtures/invoices
 
+      - name: Golden invoice eval
+        run: go run ./cmd/eval -dir fixtures/golden/v1
+
       - name: Console install + typecheck
         working-directory: apps/console
         run: |

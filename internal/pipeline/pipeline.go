@@ -196,27 +196,27 @@ func (p *AP) BatchApprove(ctx context.Context, clientID, approverID string, item
 		}
 	}
 
-	sum, err := renderedPayloadHash(items)
-	if err != nil {
-		return domain.ApprovalRecord{}, err
-	}
 	if approverID == "" {
 		approverID = "operator"
 	}
 	approval := domain.ApprovalRecord{
-		ID:                    ulid.Make().String(),
-		ClientID:              clientID,
-		CaseID:                sharedCaseID(items),
-		ItemIDs:               append([]string{}, itemIDs...),
-		ApproverID:            approverID,
-		ApproverRole:          "bookkeeper",
-		TPBRegistration:       p.ReviewerTPB,
-		Decision:              "approve",
-		Note:                  note,
-		RenderedPayloadSHA256: sum,
-		Attested:              true,
-		ApprovedAt:            time.Now().UTC(),
+		ID:              ulid.Make().String(),
+		ClientID:        clientID,
+		CaseID:          sharedCaseID(items),
+		ItemIDs:         append([]string{}, itemIDs...),
+		ApproverID:      approverID,
+		ApproverRole:    "bookkeeper",
+		TPBRegistration: p.ReviewerTPB,
+		Decision:        "approve",
+		Note:            note,
+		Attested:        true,
+		ApprovedAt:      time.Now().UTC(),
 	}
+	sum, err := p.attestDerivations(items, approval.ID)
+	if err != nil {
+		return domain.ApprovalRecord{}, err
+	}
+	approval.RenderedPayloadSHA256 = sum
 	if err := p.Store.SaveApproval(approval); err != nil {
 		return domain.ApprovalRecord{}, err
 	}
@@ -307,26 +307,26 @@ func (p *AP) OverrideFraud(ctx context.Context, itemID, approverID, reason, note
 	if approverID == "" {
 		approverID = "operator"
 	}
-	sum, err := renderedPayloadHash([]domain.Item{it})
+	note = strings.TrimSpace(note)
+	approval := domain.ApprovalRecord{
+		ID:              ulid.Make().String(),
+		ClientID:        it.ClientID,
+		CaseID:          it.CaseID,
+		ItemIDs:         []string{it.ID},
+		ApproverID:      approverID,
+		ApproverRole:    "bookkeeper",
+		TPBRegistration: p.ReviewerTPB,
+		Decision:        "fraud_override",
+		Note:            note,
+		Reason:          reason,
+		Attested:        true,
+		ApprovedAt:      time.Now().UTC(),
+	}
+	sum, err := p.attestDerivations([]domain.Item{it}, approval.ID)
 	if err != nil {
 		return domain.ApprovalRecord{}, err
 	}
-	note = strings.TrimSpace(note)
-	approval := domain.ApprovalRecord{
-		ID:                    ulid.Make().String(),
-		ClientID:              it.ClientID,
-		CaseID:                it.CaseID,
-		ItemIDs:               []string{it.ID},
-		ApproverID:            approverID,
-		ApproverRole:          "bookkeeper",
-		TPBRegistration:       p.ReviewerTPB,
-		Decision:              "fraud_override",
-		Note:                  note,
-		Reason:                reason,
-		RenderedPayloadSHA256: sum,
-		Attested:              true,
-		ApprovedAt:            time.Now().UTC(),
-	}
+	approval.RenderedPayloadSHA256 = sum
 	if err := p.Store.SaveApproval(approval); err != nil {
 		return domain.ApprovalRecord{}, err
 	}
@@ -377,27 +377,27 @@ func (p *AP) Decide(ctx context.Context, itemID string, decision ReviewDecision)
 	if reviewer == "" {
 		reviewer = "operator"
 	}
-	sum, err := renderedPayloadHash([]domain.Item{it})
-	if err != nil {
-		return domain.Item{}, err
-	}
 	it.Status = status
 	it.DecisionReason = strings.TrimSpace(decision.Reason)
 	it.DecisionNote = strings.TrimSpace(decision.Note)
 	approval := domain.ApprovalRecord{
-		ID:                    ulid.Make().String(),
-		ClientID:              it.ClientID,
-		CaseID:                it.CaseID,
-		ItemIDs:               []string{it.ID},
-		ApproverID:            reviewer,
-		ApproverRole:          "bookkeeper",
-		TPBRegistration:       p.ReviewerTPB,
-		Decision:              decision.Kind,
-		Note:                  it.DecisionNote,
-		RenderedPayloadSHA256: sum,
-		Attested:              true,
-		ApprovedAt:            time.Now().UTC(),
+		ID:              ulid.Make().String(),
+		ClientID:        it.ClientID,
+		CaseID:          it.CaseID,
+		ItemIDs:         []string{it.ID},
+		ApproverID:      reviewer,
+		ApproverRole:    "bookkeeper",
+		TPBRegistration: p.ReviewerTPB,
+		Decision:        decision.Kind,
+		Note:            it.DecisionNote,
+		Attested:        true,
+		ApprovedAt:      time.Now().UTC(),
 	}
+	sum, err := p.attestDerivations([]domain.Item{it}, approval.ID)
+	if err != nil {
+		return domain.Item{}, err
+	}
+	approval.RenderedPayloadSHA256 = sum
 	if err := p.Store.SaveApproval(approval); err != nil {
 		return domain.Item{}, err
 	}
@@ -645,26 +645,66 @@ func setDec(dst *decimal.Decimal, raw *string) error {
 	return nil
 }
 
-func renderedPayloadHash(items []domain.Item) (string, error) {
-	type rendered struct {
+// Derivations is the checked view for one item.
+// edit, when set, previews unsaved amount and tax-code changes and does not store them.
+func (p *AP) Derivations(itemID string, edit *FieldEdit) (checks.DerivationView, error) {
+	it, ok := p.Store.GetItem(itemID)
+	if !ok {
+		return checks.DerivationView{}, statusErr(404, "item not found")
+	}
+	if edit != nil {
+		if err := applyEdit(&it.Extraction, *edit); err != nil {
+			return checks.DerivationView{}, statusErr(400, err.Error())
+		}
+	}
+	return checks.Derive(it.ID, p.ContextFor(it, p.priorBills(it.ClientID, it.ID), time.Time{})), nil
+}
+
+// attestDerivations writes the rendered derivation into provenance and returns
+// the approval hash, which covers that same text.
+func (p *AP) attestDerivations(items []domain.Item, approvalID string) (string, error) {
+	rendered := make(map[string]string, len(items))
+	cp := append([]domain.Item(nil), items...)
+	sort.Slice(cp, func(i, j int) bool { return cp[i].ID < cp[j].ID })
+	for _, it := range cp {
+		view := checks.Derive(it.ID, p.ContextFor(it, p.priorBills(it.ClientID, it.ID), time.Time{}))
+		rendered[it.ID] = view.Rendered
+		if _, err := p.Store.AppendProvenance(it.ID, it.ClientID, map[string]any{
+			"event":             "derivation_attested",
+			"approval":          approvalID,
+			"derivation_sha256": view.SHA256,
+			"rendered":          view.Rendered,
+		}); err != nil {
+			return "", err
+		}
+	}
+	return renderedPayloadHash(items, rendered)
+}
+
+// renderedPayloadHash covers the extraction, the check results, and the
+// rendered derivation the reviewer was shown.
+func renderedPayloadHash(items []domain.Item, rendered map[string]string) (string, error) {
+	type renderedItem struct {
 		ID           string                  `json:"id"`
 		ClientID     string                  `json:"client_id"`
 		Status       string                  `json:"status"`
 		SourceRef    string                  `json:"source_ref"`
 		Extraction   domain.ExtractedInvoice `json:"extraction"`
 		CheckResults []domain.CheckResult    `json:"check_results"`
+		Derivation   string                  `json:"derivation"`
 	}
 	cp := append([]domain.Item(nil), items...)
 	sort.Slice(cp, func(i, j int) bool { return cp[i].ID < cp[j].ID })
-	views := make([]rendered, len(cp))
+	views := make([]renderedItem, len(cp))
 	for i, it := range cp {
-		views[i] = rendered{
+		views[i] = renderedItem{
 			ID:           it.ID,
 			ClientID:     it.ClientID,
 			Status:       it.Status,
 			SourceRef:    it.SourceRef,
 			Extraction:   it.Extraction,
 			CheckResults: it.CheckResults,
+			Derivation:   rendered[it.ID],
 		}
 	}
 	payload, err := json.Marshal(views)

@@ -1,0 +1,23 @@
+TAX INVOICE
+
+Watt & Co Electricians Pty Ltd
+40 Military Road
+Neutral Bay NSW 2089
+ABN 86 007 654 338
+
+Invoice number WC-7741
+Invoice date 18 November 2026
+Currency AUD
+
+Bill to
+Harbour & Co Consulting Pty Ltd
+ABN 33 102 417 032
+Level 8, 1 Margaret Street
+Sydney NSW 2000
+
+Description                                          Ex GST      GST
+Switchboard inspection, 2 hours  360.00  36.00
+
+Subtotal (ex GST)                                    360.00
+GST                                                      36.00
+Total (inc GST)                                          396.00

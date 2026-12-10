@@ -1,0 +1,67 @@
+{
+  "id": "g-fraud-bank",
+  "client_id": "01JBKFAC000000000000000101",
+  "hard": [],
+  "note": "Changed BSB and account, plus payment-instruction wording. Bank numbers are synthetic. The master still has the old synthetic account. Total $2,200 is a round hundred and well above the usual $528.",
+  "fields": {
+    "supplier_name": "Northside Plumbing & Gas Pty Ltd",
+    "supplier_abn": "84 001 234 609",
+    "invoice_number": "NS-2201",
+    "issue_date": "2026-11-24",
+    "description": "Emergency make-safe, after-hours callout",
+    "line_amount_ex_gst": "2000.00",
+    "gst_amount": "200.00",
+    "total_inc_gst": "2200.00",
+    "buyer_name": "Harbour & Co Consulting Pty Ltd",
+    "buyer_abn": "33 102 417 032",
+    "account_code": "473",
+    "tax_code": "GST",
+    "is_tax_invoice": true,
+    "currency": "AUD"
+  },
+  "checks": {
+    "CHK-INV-FIELDS": "pass",
+    "CHK-INV-1000": "pass",
+    "CHK-GST-ARITH": "pass",
+    "CHK-GST-ABN": "pass",
+    "CHK-DUP-PAYMENT": "pass",
+    "CHK-ACCT-VALID": "pass"
+  },
+  "fraud_flags": {
+    "CHK-FRAUD-BANK": "fail",
+    "CHK-FRAUD-NEW": "pass",
+    "CHK-FRAUD-LOOKALIKE": "pass",
+    "CHK-FRAUD-ABNNAME": "pass",
+    "CHK-FRAUD-ABNSTATUS": "pass",
+    "CHK-FRAUD-NEARDUP": "pass",
+    "CHK-FRAUD-SPLIT": "pass",
+    "CHK-FRAUD-AMOUNT": "warn",
+    "CHK-FRAUD-ROUND": "warn",
+    "CHK-FRAUD-DATE": "pass",
+    "CHK-FRAUD-REMIT": "fail"
+  },
+  "world": {
+    "as_of": "2026-11-30",
+    "suppliers": [
+      {
+        "name": "Northside Plumbing & Gas Pty Ltd",
+        "abn": "84001234609",
+        "bsb": "062-000",
+        "account": "11111111",
+        "typical_amount": "528.00",
+        "payment_count": 6
+      }
+    ],
+    "history": [],
+    "priors": [],
+    "abn_register": [
+      {
+        "abn": "84001234609",
+        "entity_name": "Northside Plumbing & Gas Pty Ltd",
+        "active": true,
+        "gst_registered": true,
+        "gst_effective_from": "2018-07-01"
+      }
+    ]
+  }
+}

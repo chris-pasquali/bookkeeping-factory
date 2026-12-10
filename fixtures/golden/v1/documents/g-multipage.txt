@@ -1,0 +1,30 @@
+TAX INVOICE
+
+Pacific Cloud Software Pty Ltd
+Level 4, 120 Sussex Street
+Sydney NSW 2000
+ABN 22 004 567 891
+
+Invoice number PC-3391
+Invoice date 3 November 2026
+Currency AUD
+
+Bill to
+Harbour & Co Consulting Pty Ltd
+ABN 33 102 417 032
+Level 8, 1 Margaret Street
+Sydney NSW 2000
+
+Description                                          Ex GST      GST
+Workspace subscription, 3 users, November  60.00  6.00
+
+Page 1 of 2
+
+Page 2 of 2
+
+Extra storage, November  30.00  3.00
+
+Subtotal (ex GST)                                    90.00
+GST                                                      9.00
+Total (inc GST)                                          99.00
+

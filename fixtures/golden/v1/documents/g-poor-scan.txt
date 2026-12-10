@@ -1,0 +1,23 @@
+TAX 1NVOICE
+
+N0rthside Plumbing & Gas Pty Ltd
+12 Walker Street
+N0rth Sydney NSW 2060
+A8N 84 001 234 6O9
+
+Inv0ice number NS-19OO
+Invoice dote l2 November 2O26
+Currency AUD
+
+Bill t0
+Harbour & Co C0nsulting Pty Ltd
+A8N 33 102 417 O32
+Level 8, 1 Margaret Street
+Sydney NSW 2000
+
+Description                                          Ex GST      GST
+Gas c0mpliance certificate, Margaret Street office  32O.00  32.OO
+
+Subt0tal (ex GST)                                    32O.00
+G5T                                                      32.OO
+T0tal (inc GST)                                      352.0O

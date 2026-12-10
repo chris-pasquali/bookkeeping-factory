@@ -23,8 +23,11 @@ import (
 	"github.com/shopspring/decimal"
 )
 
-// Report is the Phase 0 exit scorecard.
+// Report is the Phase 0 smoke scorecard.
+// It is not the golden eval. Field accuracy reads mock sidecars, and the
+// review-time figure is simulated. `make eval` is the gate that can fail.
 type Report struct {
+	Kind                 string             `json:"kind"`
 	InvoiceCount         int                `json:"invoice_count"`
 	FieldAccuracy        float64            `json:"field_accuracy"`
 	FieldAccuracyByField map[string]float64 `json:"field_accuracy_by_field"`
@@ -32,6 +35,7 @@ type Report struct {
 	SeededErrorsCaught   int                `json:"seeded_errors_caught"`
 	SeededErrorCatchRate float64            `json:"seeded_error_catch_rate"`
 	MedianReviewSeconds  float64            `json:"median_review_seconds"`
+	ReviewTimeSource     string             `json:"review_time_source"`
 	TFNLeaks             int                `json:"tfn_leaks"`
 	TFNLeakSamples       []string           `json:"tfn_leak_samples,omitempty"`
 	DraftBillsStaged     int                `json:"draft_bills_staged"`
@@ -185,6 +189,7 @@ func Run(fixturesDir string) (Report, error) {
 	}
 
 	rep := Report{
+		Kind:                 "smoke",
 		InvoiceCount:         len(truths),
 		FieldAccuracy:        round4(fieldAcc),
 		FieldAccuracyByField: byField,
@@ -192,6 +197,7 @@ func Run(fixturesDir string) (Report, error) {
 		SeededErrorsCaught:   caught,
 		SeededErrorCatchRate: round4(catchRate),
 		MedianReviewSeconds:  round4(median(reviewSecs)),
+		ReviewTimeSource:     "simulated",
 		TFNLeaks:             len(leaks),
 		TFNLeakSamples:       leaks,
 		DraftBillsStaged:     len(fakeXero.Bills()),
@@ -200,7 +206,9 @@ func Run(fixturesDir string) (Report, error) {
 		FraudMissed:          fraudCases - fraudCaught,
 		FraudMissedIDs:       fraudMissed,
 		Notes: []string{
-			"Extractor backend: mock (deterministic sidecars)",
+			"Smoke test only. The mock extractor reads .extract.json sidecars, so field accuracy is not an independent measure.",
+			"Review time is simulated from a formula. It is not the console stopwatch and it does not gate this result.",
+			"The golden eval (make eval) scores rendered invoices against a separate answer key.",
 			"Xero connector: fake (set XERO_* for live)",
 			"ABN Lookup: local mirror",
 			"Fraud checks: deterministic, no model, bank details compared as tokens",
@@ -208,7 +216,6 @@ func Run(fixturesDir string) (Report, error) {
 	}
 	rep.Pass = rep.SeededErrorCatchRate >= 1.0 &&
 		rep.TFNLeaks == 0 &&
-		rep.MedianReviewSeconds < 10 &&
 		rep.FieldAccuracy >= 0.99 &&
 		rep.FraudMissed == 0
 	return rep, nil
@@ -325,11 +332,11 @@ func FormatHuman(r Report) string {
 	if r.Pass {
 		status = "PASS"
 	}
-	return fmt.Sprintf(`Phase 0 scorecard: %s
+	return fmt.Sprintf(`Phase 0 smoke scorecard (not the golden eval): %s
   invoices:              %d
   field accuracy:        %.2f%%
   seeded errors:         %d / %d caught (%.0f%%)
-  median review seconds: %.2f
+  median review seconds: %.2f (simulated, not a gate)
   TFN leaks:             %d
   draft bills staged:    %d
   fraud cases:           %d / %d caught (%d missed)

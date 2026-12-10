@@ -1,0 +1,26 @@
+TAX INVOICE
+
+Carlton Kitchen Co Pty Ltd
+55 Lygon Street
+Carlton VIC 3053
+ABN 91 005 678 290
+
+Invoice number CK-220
+Invoice date 10 November 2026
+Currency AUD
+
+Bill to
+Redgum Hospitality Pty Ltd
+ABN 45 678 912 371
+210 Swan Street
+Richmond VIC 3121
+
+Description                                          Ex GST      GST
+Kitchen labour, 2 hours  200.00  20.00
+Basic groceries (GST-free)  40.00  0.00
+
+Subtotal (ex GST)                                    240.00
+GST                                                      20.00
+Total (inc GST)                                          260.00
+
+One line is GST-free basic food. GST is charged only on the labour.

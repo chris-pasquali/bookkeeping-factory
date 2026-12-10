@@ -1,0 +1,81 @@
+%PDF-1.4
+1 0 obj
+<< /Type /Catalog /Pages 2 0 R >>
+endobj
+2 0 obj
+<< /Type /Pages /Count 1 /Kids [4 0 R] >>
+endobj
+3 0 obj
+<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>
+endobj
+4 0 obj
+<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Contents 5 0 R /Resources << /Font << /F1 3 0 R >> >> >>
+endobj
+5 0 obj
+<< /Length 797 >>
+stream
+BT
+/F1 10 Tf
+48 800 Td
+14 TL
+(TAX INVOICE) Tj
+T*
+() Tj
+T*
+(Northside Plumbers & Gas Pty Ltd) Tj
+T*
+(14 Walker Street) Tj
+T*
+(North Sydney NSW 2060) Tj
+T*
+(ABN 51 000 000 680) Tj
+T*
+() Tj
+T*
+(Invoice number NP-17) Tj
+T*
+(Invoice date 11 April 2099) Tj
+T*
+(Currency AUD) Tj
+T*
+() Tj
+T*
+(Bill to) Tj
+T*
+(Harbour & Co Consulting Pty Ltd) Tj
+T*
+(ABN 33 102 417 032) Tj
+T*
+(Level 8, 1 Margaret Street) Tj
+T*
+(Sydney NSW 2000) Tj
+T*
+() Tj
+T*
+(Description                                          Ex GST      GST) Tj
+T*
+(Callout, blocked drain, Walker Street  150.00  15.00) Tj
+T*
+() Tj
+T*
+(Subtotal \(ex GST\)                                    150.00) Tj
+T*
+(GST                                                      15.00) Tj
+T*
+(Total \(inc GST\)                                          165.00) Tj
+ET
+endstream
+endobj
+xref
+0 6
+0000000000 65535 f 
+0000000009 00000 n 
+0000000058 00000 n 
+0000000115 00000 n 
+0000000185 00000 n 
+0000000311 00000 n 
+trailer
+<< /Size 6 /Root 1 0 R >>
+startxref
+1158
+%%EOF

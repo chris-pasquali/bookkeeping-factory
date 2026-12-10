@@ -1,0 +1,23 @@
+TAX INVOICE
+
+West End Print Pty Ltd
+140 Boundary Street
+West End QLD 4101
+ABN 53 001 456 793
+
+Invoice number WE-1408
+Invoice date 13 November 2026
+Currency AUD
+
+Bill to
+Banksia Family Law Pty Ltd
+ABN 30 111 222 361
+Level 2, 75 Eagle Street
+Brisbane QLD 4000
+
+Description                                          Ex GST      GST
+Business cards, 250, uncoated  150.00  15.00
+
+Subtotal (ex GST)                                    150.00
+GST                                                      15.00
+Total (inc GST)                                          165.00
