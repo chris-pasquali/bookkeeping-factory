@@ -1,0 +1,123 @@
+# BAS period rule-out. Data, not a prompt.
+# One walk per client per activity-statement period.
+# Version and effective_from are stored with every step outcome.
+# Wording follows docs/bookkeeping-factory/australian-compliance.md
+# (sources checked 22 November 2026) and the ATO pages below.
+# BAS preparation only. This playbook does not lodge, pay, or finalise.
+id: bas-period-ruleout
+title: BAS period rule-out
+version: "2026.1"
+effective_from: "2026-07-01"
+scope: bas_period
+case_type: bas_prep
+boundary: BAS preparation working paper. The factory does not lodge, pay, or finalise. Figures here are not activity-statement labels.
+sources:
+  - title: ATO — Simpler BAS GST bookkeeping guide
+    url: https://www.ato.gov.au/businesses-and-organisations/preparing-lodging-and-paying/business-activity-statements-bas/goods-and-services-tax-gst/simpler-bas-gst-bookkeeping-guide
+    used_for: GST-free and input-taxed sales, items not reported on the BAS for GST
+  - title: ATO — BAS step 1, sales
+    url: https://www.ato.gov.au/businesses-and-organisations/gst-excise-and-indirect-taxes/gst/completing-your-bas-for-gst/complete-your-bas/step-1-sales
+    used_for: what is reported at G1 and what is left off, including wages and amounts with no GST
+  - title: ATO — Calculation worksheet, input-taxed sales
+    url: https://www.ato.gov.au/businesses-and-organisations/gst-excise-and-indirect-taxes/gst/completing-your-bas-for-gst/complete-your-bas/step-2-calculating-sales-using-the-calculation-worksheet
+    used_for: input-taxed sales are kept in the records used for 1A and are not the same as GST-free sales
+  - title: ATO — When you can claim a GST credit
+    url: https://www.ato.gov.au/businesses-and-organisations/gst-excise-and-indirect-taxes/gst/claiming-gst-credits/when-you-can-claim-a-gst-credit
+    used_for: creditable purpose, the $82.50 tax-invoice threshold, evidence for small purchases
+  - title: ATO — When you can't claim a GST credit
+    url: https://www.ato.gov.au/businesses-and-organisations/gst-excise-and-indirect-taxes/gst/claiming-gst-credits/when-you-cannot-claim-a-gst-credit
+    used_for: GST-free and input-taxed purchases, private use, a supplier who is not registered
+  - title: ATO — Tax invoices
+    url: https://www.ato.gov.au/businesses-and-organisations/gst-excise-and-indirect-taxes/gst/tax-invoices/
+    used_for: particulars under $1,000 and buyer identity at $1,000 or more
+  - title: ATO — Types of adjustments
+    url: https://www.ato.gov.au/businesses-and-organisations/gst-excise-and-indirect-taxes/gst/completing-your-bas-for-gst/making-adjustments-on-your-activity-statements/types-of-adjustments
+    used_for: increasing and decreasing adjustments for the period
+  - title: ATO — BAS and GST tips
+    url: https://www.ato.gov.au/businesses-and-organisations/preparing-lodging-and-paying/business-activity-statements-bas/bas-and-gst-tips
+    used_for: do not claim credits for private expenses, bank fees, or stamp duty
+steps:
+  - id: period-identity
+    question: Which activity statement period is this working paper for, and which documents in the queue are dated in it? The invoice date is the date used. This list is not a lodgement.
+    deterministic:
+      check: CHK-PLAY-PERIOD-IDENTITY
+  - id: supply-mix
+    question: Have GST-free and input-taxed acquisitions been separated from taxable ones? A GST-free purchase has no GST in the price. An input-taxed purchase has no GST in the price. Purchases used to make input-taxed sales are not creditable. Purchases used to make GST-free sales can still be creditable. Nil GST on both codes is why they get confused.
+    deterministic:
+      check: CHK-PLAY-PERIOD-MIX
+  - id: bas-excluded
+    question: Are BAS-excluded items kept out of the GST labels? Wages, superannuation, drawings, loan principal, stamp duty, and most government taxes, fees, and charges are not reported on the BAS for GST.
+    deterministic:
+      check: CHK-PLAY-PERIOD-BAS-EXCLUDED
+  - id: tax-invoice-82-50
+    question: Which acquisitions in this period are $82.50 (GST inclusive) or less? A tax invoice is not required for those, and some evidence still is, before a credit.
+    deterministic:
+      check: CHK-PLAY-PERIOD-INV-8250
+  - id: tax-invoice-under-1000
+    question: For acquisitions over $82.50 and under $1,000, which documents are missing the tax-invoice particulars (intended as a tax invoice, seller identity and ABN, date, description and price, GST amount or the inclusive statement, and the extent each sale is taxable)?
+    deterministic:
+      check: CHK-PLAY-PERIOD-INV-UNDER-1000
+  - id: tax-invoice-1000
+    question: For acquisitions of $1,000 or more, which tax invoices are missing the buyer's identity or ABN?
+    deterministic:
+      check: CHK-PLAY-PERIOD-INV-1000
+  - id: supplier-registration
+    question: Which suppliers in this period were not registered for GST on the invoice date? A credit on those bills is an over-claim.
+    deterministic:
+      check: CHK-PLAY-PERIOD-GST-ABN
+  - id: gst-arithmetic
+    question: Which bills in this period do not have GST at 10 percent of the ex-GST amount, or zero where the line is GST-free, input-taxed, or BAS excluded?
+    deterministic:
+      check: CHK-PLAY-PERIOD-GST-ARITH
+  - id: duplicates
+    question: Which bills in this period repeat a supplier, invoice number, and amount already in this client file?
+    deterministic:
+      check: CHK-PLAY-PERIOD-DUP
+  - id: prior-period
+    question: Are there documents in this client queue dated before the period? Those documents are not part of this activity statement.
+    deterministic:
+      check: CHK-PLAY-PERIOD-PRIOR
+  - id: working-paper-subtotal
+    question: What is the working-paper subtotal of GST on taxable acquisitions in this period that passed the GST, tax-invoice, and duplicate checks? Blocked bills are listed and left out. This figure is not label 1A or 1B, and it is not lodged.
+    deterministic:
+      check: CHK-PLAY-PERIOD-SUBTOTAL
+  - id: creditable-purpose
+    question: For this period, confirm creditable purpose. A credit is only for GST in the price of something used in the enterprise, and not to the extent it is used to make input-taxed supplies. The factory does not decide purpose, and this confirmation does not lodge the period.
+    human:
+      confirmation_required: true
+      outcomes:
+        - id: wholly_creditable
+          label: Creditable purpose considered — nothing to apportion
+        - id: partly_creditable
+          label: Some acquisitions must be apportioned
+        - id: not_creditable
+          label: A credit in this period is not creditable
+  - id: private-use
+    question: For this period, confirm private or domestic use. A credit is not available to that extent.
+    human:
+      confirmation_required: true
+      outcomes:
+        - id: no_private_use
+          label: No private or domestic use in this period
+        - id: private_use_present
+          label: Private or domestic use needs to come out
+  - id: adjustments
+    question: For this period, confirm increasing or decreasing adjustments for a change in creditable purpose or a correction. A change of purpose on a purchase of $1,000 GST-exclusive or less generally does not need that adjustment. Recording it here does not put it on an activity statement.
+    human:
+      confirmation_required: true
+      outcomes:
+        - id: no_adjustment
+          label: No adjustment for this period
+        - id: increasing
+          label: Increasing adjustment for this period
+        - id: decreasing
+          label: Decreasing adjustment for this period
+  - id: residual
+    question: Is anything in this period still unexplained? The checks decided the earlier steps. An unexplained balance stays on this working paper. It is not lodged.
+    human:
+      confirmation_required: true
+      outcomes:
+        - id: explained
+          label: The period is explained by the steps above
+        - id: unexplained
+          label: Something in the period is still unexplained

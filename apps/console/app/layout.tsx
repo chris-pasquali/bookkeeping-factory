@@ -11,7 +11,13 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
     <html lang="en-AU">
       <body>
         <header className="topbar">
-          <div className="brand">Bookkeeping Factory</div>
+          <div className="brand-block">
+            <div className="brand">Bookkeeping Factory</div>
+            <nav className="nav">
+              <a href="/">Review</a>
+              <a href="/playbooks">Playbooks</a>
+            </nav>
+          </div>
           <div className="hint">j/k move · x/space select · e edit · r reject · Cmd/Ctrl+Enter approve · Esc clear</div>
         </header>
         <main>{children}</main>
