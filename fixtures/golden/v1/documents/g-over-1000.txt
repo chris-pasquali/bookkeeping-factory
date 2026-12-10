@@ -1,0 +1,17 @@
+TAX INVOICE
+
+Carlton Kitchen Co Pty Ltd
+55 Lygon Street
+Carlton VIC 3053
+ABN 91 005 678 290
+
+Invoice number CK-4410
+Invoice date 19 November 2026
+Currency AUD
+
+Description                                          Ex GST      GST
+Staff Christmas lunch, 18 November  2400.00  240.00
+
+Subtotal (ex GST)                                    2400.00
+GST                                                      240.00
+Total (inc GST)                                          2640.00

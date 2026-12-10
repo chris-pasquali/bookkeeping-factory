@@ -1,0 +1,69 @@
+{
+  "id": "g-multipage",
+  "client_id": "01JBKFAC000000000000000101",
+  "hard": [
+    "multi-page"
+  ],
+  "note": "Totals and the second line are on page 2. A reader that stops at the first page misses them.",
+  "fields": {
+    "supplier_name": "Pacific Cloud Software Pty Ltd",
+    "supplier_abn": "22 004 567 891",
+    "invoice_number": "PC-3391",
+    "issue_date": "2026-11-03",
+    "description": "Workspace subscription, 3 users, November; Extra storage, November",
+    "line_amount_ex_gst": "90.00",
+    "gst_amount": "9.00",
+    "total_inc_gst": "99.00",
+    "buyer_name": "Harbour & Co Consulting Pty Ltd",
+    "buyer_abn": "33 102 417 032",
+    "account_code": "485",
+    "tax_code": "GST",
+    "is_tax_invoice": true,
+    "currency": "AUD"
+  },
+  "checks": {
+    "CHK-INV-FIELDS": "pass",
+    "CHK-INV-1000": "pass",
+    "CHK-GST-ARITH": "pass",
+    "CHK-GST-ABN": "pass",
+    "CHK-DUP-PAYMENT": "pass",
+    "CHK-ACCT-VALID": "pass"
+  },
+  "fraud_flags": {
+    "CHK-FRAUD-BANK": "pass",
+    "CHK-FRAUD-NEW": "pass",
+    "CHK-FRAUD-LOOKALIKE": "pass",
+    "CHK-FRAUD-ABNNAME": "pass",
+    "CHK-FRAUD-ABNSTATUS": "pass",
+    "CHK-FRAUD-NEARDUP": "pass",
+    "CHK-FRAUD-SPLIT": "pass",
+    "CHK-FRAUD-AMOUNT": "pass",
+    "CHK-FRAUD-ROUND": "pass",
+    "CHK-FRAUD-DATE": "pass",
+    "CHK-FRAUD-REMIT": "pass"
+  },
+  "world": {
+    "as_of": "2026-11-30",
+    "suppliers": [
+      {
+        "name": "Pacific Cloud Software Pty Ltd",
+        "abn": "22004567891",
+        "bsb": "062-111",
+        "account": "22223333",
+        "typical_amount": "99.00",
+        "payment_count": 6
+      }
+    ],
+    "history": [],
+    "priors": [],
+    "abn_register": [
+      {
+        "abn": "22004567891",
+        "entity_name": "Pacific Cloud Software Pty Ltd",
+        "active": true,
+        "gst_registered": true,
+        "gst_effective_from": "2018-07-01"
+      }
+    ]
+  }
+}

@@ -1,0 +1,25 @@
+TAX INVOICE
+
+Docklands Linen Service Pty Ltd
+18 Docklands Drive
+Docklands VIC 3008
+ABN 27 007 890 151
+
+Invoice number DL-778
+Invoice date 5 November 2026
+Currency AUD
+
+Bill to
+Redgum Hospitality Pty Ltd
+ABN 45 678 912 371
+210 Swan Street
+Richmond VIC 3121
+
+Description                                          Ex GST      GST
+Table linen hire, Richmond cafe  200.00  25.00
+
+Subtotal (ex GST)                                    200.00
+GST                                                      25.00
+Total (inc GST)                                          225.00
+
+Supplier calculated GST at 12.5% ($25 on $200). Australian GST is 10% ($20).

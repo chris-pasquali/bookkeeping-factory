@@ -1,0 +1,82 @@
+{
+  "id": "g-fraud-split",
+  "client_id": "01JBKFAC000000000000000103",
+  "hard": [],
+  "note": "$880 sits just under the $1,000 approval threshold, beside two earlier Eagle Street bills in the same band. Same situation as ES-88.",
+  "fields": {
+    "supplier_name": "Eagle Street Catering Pty Ltd",
+    "supplier_abn": "51 000 002 688",
+    "invoice_number": "ES-88",
+    "issue_date": "2026-11-20",
+    "description": "Board lunch, Eagle Street",
+    "line_amount_ex_gst": "800.00",
+    "gst_amount": "80.00",
+    "total_inc_gst": "880.00",
+    "buyer_name": "Banksia Family Law Pty Ltd",
+    "buyer_abn": "30 111 222 361",
+    "account_code": "420",
+    "tax_code": "GST",
+    "is_tax_invoice": true,
+    "currency": "AUD"
+  },
+  "checks": {
+    "CHK-INV-FIELDS": "pass",
+    "CHK-INV-1000": "pass",
+    "CHK-GST-ARITH": "pass",
+    "CHK-GST-ABN": "pass",
+    "CHK-DUP-PAYMENT": "pass",
+    "CHK-ACCT-VALID": "pass"
+  },
+  "fraud_flags": {
+    "CHK-FRAUD-BANK": "pass",
+    "CHK-FRAUD-NEW": "pass",
+    "CHK-FRAUD-LOOKALIKE": "pass",
+    "CHK-FRAUD-ABNNAME": "pass",
+    "CHK-FRAUD-ABNSTATUS": "pass",
+    "CHK-FRAUD-NEARDUP": "pass",
+    "CHK-FRAUD-SPLIT": "fail",
+    "CHK-FRAUD-AMOUNT": "pass",
+    "CHK-FRAUD-ROUND": "pass",
+    "CHK-FRAUD-DATE": "pass",
+    "CHK-FRAUD-REMIT": "pass"
+  },
+  "world": {
+    "as_of": "2026-11-30",
+    "suppliers": [
+      {
+        "name": "Eagle Street Catering Pty Ltd",
+        "abn": "51000002688",
+        "bsb": "064-500",
+        "account": "18192021",
+        "typical_amount": "900.00",
+        "payment_count": 6
+      }
+    ],
+    "history": [
+      {
+        "supplier_name": "Eagle Street Catering Pty Ltd",
+        "supplier_abn": "51000002688",
+        "invoice_number": "ES-70",
+        "amount": "905.00",
+        "issue_date": "2026-11-09"
+      },
+      {
+        "supplier_name": "Eagle Street Catering Pty Ltd",
+        "supplier_abn": "51000002688",
+        "invoice_number": "ES-71",
+        "amount": "910.00",
+        "issue_date": "2026-11-16"
+      }
+    ],
+    "priors": [],
+    "abn_register": [
+      {
+        "abn": "51000002688",
+        "entity_name": "Eagle Street Catering Pty Ltd",
+        "active": true,
+        "gst_registered": true,
+        "gst_effective_from": "2018-07-01"
+      }
+    ]
+  }
+}

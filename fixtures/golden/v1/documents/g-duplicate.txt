@@ -1,0 +1,25 @@
+TAX INVOICE
+
+Harbour City Couriers Pty Ltd
+14 Clarence Street
+Sydney NSW 2000
+ABN 12 009 876 559
+
+Invoice number BC-4402
+Invoice date 6 November 2026
+Currency AUD
+
+Bill to
+Harbour & Co Consulting Pty Ltd
+ABN 33 102 417 032
+Level 8, 1 Margaret Street
+Sydney NSW 2000
+
+Description                                          Ex GST      GST
+Overnight satchel, Melbourne filing  186.00  18.60
+
+Subtotal (ex GST)                                    186.00
+GST                                                      18.60
+Total (inc GST)                                          204.60
+
+Second copy of BC-4402, emailed again on 6 November.

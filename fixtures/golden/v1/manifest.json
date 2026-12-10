@@ -1,0 +1,138 @@
+{
+  "version": "v1",
+  "corpus": "synthetic-au-invoices",
+  "client_files": false,
+  "training": false,
+  "thresholds": {
+    "field_accuracy": 0.9,
+    "field_min": 0.85,
+    "check_accuracy": 1,
+    "fraud_flag_accuracy": 1
+  },
+  "scored_fields": [
+    "supplier_name",
+    "supplier_abn",
+    "invoice_number",
+    "issue_date",
+    "description",
+    "line_amount_ex_gst",
+    "gst_amount",
+    "total_inc_gst",
+    "buyer_name",
+    "buyer_abn",
+    "currency",
+    "is_tax_invoice"
+  ],
+  "cases": [
+    {
+      "id": "g-clean",
+      "hard": [],
+      "shape": "clean"
+    },
+    {
+      "id": "g-gst-free",
+      "hard": [
+        "gst-free"
+      ],
+      "shape": "gst-free-lines"
+    },
+    {
+      "id": "g-mixed",
+      "hard": [
+        "gst-free"
+      ],
+      "shape": "mixed-gst-free-line"
+    },
+    {
+      "id": "g-multipage",
+      "hard": [
+        "multi-page"
+      ],
+      "shape": "multi-page"
+    },
+    {
+      "id": "g-poor-scan",
+      "hard": [
+        "poor-scan"
+      ],
+      "shape": "poor-scan"
+    },
+    {
+      "id": "g-fx",
+      "hard": [
+        "foreign-currency"
+      ],
+      "shape": "foreign-currency"
+    },
+    {
+      "id": "g-not-tax-invoice",
+      "hard": [],
+      "shape": "not-tax-invoice"
+    },
+    {
+      "id": "g-over-1000",
+      "hard": [],
+      "shape": "buyer-missing-1000"
+    },
+    {
+      "id": "g-gst-arith",
+      "hard": [],
+      "shape": "gst-wrong-rate"
+    },
+    {
+      "id": "g-gst-abn",
+      "hard": [],
+      "shape": "gst-registration-ended"
+    },
+    {
+      "id": "g-duplicate",
+      "hard": [],
+      "shape": "duplicate"
+    },
+    {
+      "id": "g-suspense",
+      "hard": [],
+      "shape": "gated-suspense"
+    },
+    {
+      "id": "g-paper",
+      "hard": [],
+      "shape": "paper-not-sidecar"
+    },
+    {
+      "id": "g-fraud-bank",
+      "hard": [],
+      "shape": "bank-details-changed"
+    },
+    {
+      "id": "g-fraud-lookalike",
+      "hard": [],
+      "shape": "lookalike-supplier"
+    },
+    {
+      "id": "g-fraud-abn-name",
+      "hard": [],
+      "shape": "abn-name-mismatch"
+    },
+    {
+      "id": "g-fraud-cancelled",
+      "hard": [],
+      "shape": "abn-cancelled"
+    },
+    {
+      "id": "g-fraud-neardup",
+      "hard": [],
+      "shape": "near-duplicate"
+    },
+    {
+      "id": "g-fraud-split",
+      "hard": [],
+      "shape": "split-under-threshold"
+    },
+    {
+      "id": "g-bas-excluded",
+      "hard": [],
+      "shape": "bas-excluded"
+    }
+  ]
+}

@@ -1,0 +1,25 @@
+TAX INVOICE
+
+Queen Street Conveyancing Pty Ltd
+90 Queen Street
+Melbourne VIC 3000
+ABN 72 003 457 023
+
+Invoice number QS-19
+Invoice date 2 November 2026
+Currency AUD
+
+Bill to
+Redgum Hospitality Pty Ltd
+ABN 45 678 912 371
+210 Swan Street
+Richmond VIC 3121
+
+Description                                          Ex GST      GST
+Stamp duty on dishwasher finance (no GST)  615.00  0.00
+
+Subtotal (ex GST)                                    615.00
+GST                                                      0.00
+Total (inc GST)                                          615.00
+
+Stamp duty. No GST.

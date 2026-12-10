@@ -1,0 +1,28 @@
+TAX INVOICE
+
+Yarra Fresh Markets Pty Ltd
+210 Swan Street
+Richmond VIC 3121
+ABN 58 001 239 892
+
+Invoice number YF-331
+Invoice date 9 November 2026
+Currency AUD
+
+Bill to
+Redgum Hospitality Pty Ltd
+ABN 45 678 912 371
+210 Swan Street
+Richmond VIC 3121
+
+Description                                          Ex GST      GST
+Mixed salad leaves, 2 kg  24.00  0.00
+Sourdough, 4 loaves  18.40  0.00
+Milk, 6 L  12.00  0.00
+Butter, 1 kg  32.00  0.00
+
+Subtotal (ex GST)                                    86.40
+GST                                                      0.00
+Total (inc GST)                                          86.40
+
+All lines are GST-free basic food.

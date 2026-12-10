@@ -1,0 +1,25 @@
+TAX INVOICE
+
+Southbank Cleaning Services Pty Ltd
+3 Southbank Boulevard
+Southbank VIC 3006
+ABN 81 002 345 770
+
+Invoice number SB-2044
+Invoice date 18 November 2026
+Currency AUD
+
+Bill to
+Redgum Hospitality Pty Ltd
+ABN 45 678 912 371
+210 Swan Street
+Richmond VIC 3121
+
+Description                                          Ex GST      GST
+Night clean, Richmond cafe  540.00  54.00
+
+Subtotal (ex GST)                                    540.00
+GST                                                      54.00
+Total (inc GST)                                          594.00
+
+Same amount as SB-1902, different invoice number.

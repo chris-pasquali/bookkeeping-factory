@@ -1,0 +1,69 @@
+{
+  "id": "g-gst-free",
+  "client_id": "01JBKFAC000000000000000102",
+  "hard": [
+    "gst-free"
+  ],
+  "note": "Every line is GST-free basic food. GST is zero and the total equals the ex-GST sum.",
+  "fields": {
+    "supplier_name": "Yarra Fresh Markets Pty Ltd",
+    "supplier_abn": "58 001 239 892",
+    "invoice_number": "YF-331",
+    "issue_date": "2026-11-09",
+    "description": "Mixed salad leaves, 2 kg; Sourdough, 4 loaves; Milk, 6 L; Butter, 1 kg",
+    "line_amount_ex_gst": "86.40",
+    "gst_amount": "0.00",
+    "total_inc_gst": "86.40",
+    "buyer_name": "Redgum Hospitality Pty Ltd",
+    "buyer_abn": "45 678 912 371",
+    "account_code": "310",
+    "tax_code": "FRE",
+    "is_tax_invoice": true,
+    "currency": "AUD"
+  },
+  "checks": {
+    "CHK-INV-FIELDS": "pass",
+    "CHK-INV-1000": "pass",
+    "CHK-GST-ARITH": "pass",
+    "CHK-GST-ABN": "pass",
+    "CHK-DUP-PAYMENT": "pass",
+    "CHK-ACCT-VALID": "pass"
+  },
+  "fraud_flags": {
+    "CHK-FRAUD-BANK": "pass",
+    "CHK-FRAUD-NEW": "pass",
+    "CHK-FRAUD-LOOKALIKE": "pass",
+    "CHK-FRAUD-ABNNAME": "pass",
+    "CHK-FRAUD-ABNSTATUS": "pass",
+    "CHK-FRAUD-NEARDUP": "pass",
+    "CHK-FRAUD-SPLIT": "pass",
+    "CHK-FRAUD-AMOUNT": "pass",
+    "CHK-FRAUD-ROUND": "pass",
+    "CHK-FRAUD-DATE": "pass",
+    "CHK-FRAUD-REMIT": "pass"
+  },
+  "world": {
+    "as_of": "2026-11-30",
+    "suppliers": [
+      {
+        "name": "Yarra Fresh Markets Pty Ltd",
+        "abn": "58001239892",
+        "bsb": "033-100",
+        "account": "66778899",
+        "typical_amount": "86.40",
+        "payment_count": 6
+      }
+    ],
+    "history": [],
+    "priors": [],
+    "abn_register": [
+      {
+        "abn": "58001239892",
+        "entity_name": "Yarra Fresh Markets Pty Ltd",
+        "active": true,
+        "gst_registered": true,
+        "gst_effective_from": "2018-07-01"
+      }
+    ]
+  }
+}

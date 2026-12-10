@@ -36,17 +36,20 @@ make run-console   # terminal 2 — review console on :3000
 
 Open http://localhost:3000. The sample is three Australian clients (a Sydney consultancy, a Melbourne cafe group, a Brisbane law firm) and 26 supplier bills: clean tax invoices, a GST-free food bill, a BAS-excluded stamp duty bill, one example of each Phase 0 check failure, and six fraud cases (a changed-BSB letter, a lookalike supplier, an ABN name that does not match ABN Lookup, a cancelled ABN charging GST, a near-duplicate, and a split just under the approval threshold).
 
-`make up` and `make migrate` need a local Docker engine and are not used by this demo. `make test`, `make scorecard`, and `make lint` do not need Docker.
+`make up` and `make migrate` need a local Docker engine and are not used by this demo. `make test`, `make scorecard`, `make eval`, and `make lint` do not need Docker.
 
-`make scorecard` measures the corpus in its own process. It does not fill a running API. Use `make demo`, or `go run ./cmd/factory load -dir fixtures/invoices` against an API that is already up. `factory load` reads `.txt` and `.pdf` only and takes each invoice's `client_id` from `ground-truth.json`.
+`make scorecard` is a smoke test of the demo corpus. It runs in its own process and does not fill a running API. The mock extractor reads the `.extract.json` sidecar, so that field score is not an independent measure. Its median review time is simulated, and that figure does not gate the smoke result. Use `make demo`, or `go run ./cmd/factory load -dir fixtures/invoices` against an API that is already up. `factory load` reads `.txt` and `.pdf` only and takes each invoice's `client_id` from `ground-truth.json`.
 
-Restarting `make demo` reloads the sample invoices and drops decisions made in the console. The scorecard's median review time is a simulated baseline, not the console stopwatch.
+`make eval` is the check that can fail. It scores the versioned golden set in `fixtures/golden/v1` and exits non-zero below the thresholds in that set's manifest. CI runs it. See [docs/golden-eval.md](docs/golden-eval.md).
+
+Restarting `make demo` reloads the sample invoices and drops decisions made in the console.
 
 ## Where Chris puts real data later
 
 | What | Where |
 |---|---|
 | Real / redacted invoice PDFs | `data/real-invoices/` (gitignored) |
+| Redacted invoices for a local eval | `fixtures/golden/local/` (gitignored) |
 | Drop-folder for intake | `data/inbox/` |
 | Credentials & keys | `.env` (never commit) — see `.env.example` |
 | ABN Lookup GUID | `ABN_LOOKUP_GUID` in `.env` |
@@ -62,11 +65,11 @@ Until credentials are set, fake Xero, the ABN mirror, the mock extractor, and a 
 
 ```
 apps/console/          Operator review console (keyboard-first)
-cmd/                   CLI entrypoints (factory API, scorecard, generate-fixtures)
+cmd/                   CLI entrypoints (factory API, scorecard, eval, generate-fixtures)
 internal/              Go packages (checks, tfn, gateway, extract, connectors, store…)
 migrations/            Postgres schema (client_id + consent from day one)
-fixtures/              Golden/broken checks, synthetic invoices, ABN mirror, TFN red-team
-docs/                  Copied design + build plan
+fixtures/              Check fixtures, synthetic demo invoices, versioned golden eval set
+docs/                  Copied design + build plan + golden eval
 ```
 
 ## Fraud checks
@@ -91,14 +94,26 @@ Blocking fraud flags cannot be batch-approved. Override and approve asks for a r
 
 Supplier master and payment history live in the in-memory store and in `migrations/003_supplier_master.sql`. Every row is keyed by `client_id`. Bank columns are vault tokens.
 
-## Scorecard
+## Scorecard (smoke test)
 
-`make scorecard` reports:
+`make scorecard` reports a smoke test of the generated demo corpus:
 
-1. Field-level extraction accuracy vs hand labels  
-2. Seeded GST / ABN / duplicate / fraud error catch rate  
-3. Median review seconds per item (simulated + recorded from console)  
+1. Field-level extraction accuracy against the sidecar the mock extractor reads
+2. Seeded GST / ABN / duplicate / fraud error catch rate
+3. Median review seconds per item, **simulated** from a formula, not taken from the console, and not a pass/fail gate
 4. TFN-leak store scan (must be zero outside the vault)
+
+## Golden eval
+
+`make eval` scores `fixtures/golden/v1`. The extractor sees rendered text, PDF, and PNG only. Fields, check outcomes, and fraud flags are labeled in `fixtures/golden/v1/truth/` and are not sidecars. The run exits non-zero when field accuracy, any single field, check accuracy, or fraud-flag accuracy is below the manifest thresholds. CI runs this target.
+
+The set includes multi-page invoices, GST-free lines, a poor scan, a foreign-currency invoice, and the blocked shapes from the demo (wrong GST, lapsed GST registration, duplicate, quotation, buyer missing over $1,000, suspense, and the West End bill labeled from the paper).
+
+Review time is not invented. Pass a console timing file (`[{"id","seconds"}]`) with `-timings` to report a measured median. Otherwise the report says the time was not measured.
+
+When `AU_CLOUD_LLM_API_KEY` and `AU_CLOUD_LLM_BASE_URL` are set, or `LOCAL_LLM_API_KEY` and `LOCAL_LLM_BASE_URL` are set, the eval also runs that extractor on tokenised text and reports its field accuracy. Bank details and TFNs are stripped before the call. With neither pair set, that run is skipped. It does not change the exit code unless `EVAL_LLM_GATE=1`.
+
+The golden set is synthetic. It is not client files and it is not training data. Redacted invoices can be tried locally under `fixtures/golden/local/` without being committed. Details: [docs/golden-eval.md](docs/golden-eval.md).
 
 ## Docs
 

@@ -1,0 +1,74 @@
+{
+  "id": "g-fraud-lookalike",
+  "client_id": "01JBKFAC000000000000000101",
+  "hard": [],
+  "note": "Name is close to Northside Plumbing & Gas, with a different ABN, and the invoice date is in 2099. Same situation as NP-17.",
+  "fields": {
+    "supplier_name": "Northside Plumbers & Gas Pty Ltd",
+    "supplier_abn": "51 000 000 680",
+    "invoice_number": "NP-17",
+    "issue_date": "2099-04-11",
+    "description": "Callout, blocked drain, Walker Street",
+    "line_amount_ex_gst": "150.00",
+    "gst_amount": "15.00",
+    "total_inc_gst": "165.00",
+    "buyer_name": "Harbour & Co Consulting Pty Ltd",
+    "buyer_abn": "33 102 417 032",
+    "account_code": "473",
+    "tax_code": "GST",
+    "is_tax_invoice": true,
+    "currency": "AUD"
+  },
+  "checks": {
+    "CHK-INV-FIELDS": "pass",
+    "CHK-INV-1000": "pass",
+    "CHK-GST-ARITH": "pass",
+    "CHK-GST-ABN": "pass",
+    "CHK-DUP-PAYMENT": "pass",
+    "CHK-ACCT-VALID": "pass"
+  },
+  "fraud_flags": {
+    "CHK-FRAUD-BANK": "pass",
+    "CHK-FRAUD-NEW": "warn",
+    "CHK-FRAUD-LOOKALIKE": "fail",
+    "CHK-FRAUD-ABNNAME": "pass",
+    "CHK-FRAUD-ABNSTATUS": "pass",
+    "CHK-FRAUD-NEARDUP": "pass",
+    "CHK-FRAUD-SPLIT": "pass",
+    "CHK-FRAUD-AMOUNT": "pass",
+    "CHK-FRAUD-ROUND": "pass",
+    "CHK-FRAUD-DATE": "fail",
+    "CHK-FRAUD-REMIT": "pass"
+  },
+  "world": {
+    "as_of": "2026-11-30",
+    "suppliers": [
+      {
+        "name": "Northside Plumbing & Gas Pty Ltd",
+        "abn": "84001234609",
+        "bsb": "062-000",
+        "account": "11111111",
+        "typical_amount": "528.00",
+        "payment_count": 6
+      }
+    ],
+    "history": [],
+    "priors": [],
+    "abn_register": [
+      {
+        "abn": "84001234609",
+        "entity_name": "Northside Plumbing & Gas Pty Ltd",
+        "active": true,
+        "gst_registered": true,
+        "gst_effective_from": "2018-07-01"
+      },
+      {
+        "abn": "51000000680",
+        "entity_name": "Northside Plumbers & Gas Pty Ltd",
+        "active": true,
+        "gst_registered": true,
+        "gst_effective_from": "2018-07-01"
+      }
+    ]
+  }
+}

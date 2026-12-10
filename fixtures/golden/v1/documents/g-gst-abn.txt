@@ -1,0 +1,23 @@
+TAX INVOICE
+
+Lane Cove Catering Pty Ltd
+8 Burns Bay Road
+Lane Cove NSW 2066
+ABN 94 003 322 122
+
+Invoice number LC-5521
+Invoice date 9 November 2026
+Currency AUD
+
+Bill to
+Harbour & Co Consulting Pty Ltd
+ABN 33 102 417 032
+Level 8, 1 Margaret Street
+Sydney NSW 2000
+
+Description                                          Ex GST      GST
+Working lunch, client workshop  220.00  22.00
+
+Subtotal (ex GST)                                    220.00
+GST                                                      22.00
+Total (inc GST)                                          242.00
