@@ -3,6 +3,7 @@ package main
 import (
 	"encoding/base64"
 	"encoding/json"
+	"io"
 	"net/http"
 	"strings"
 
@@ -83,6 +84,8 @@ func (s *server) handleItem(w http.ResponseWriter, r *http.Request) {
 		s.handleDecision(w, r, itemID)
 	case r.Method == http.MethodPost && action == "fraud-override":
 		s.handleFraudOverride(w, r, itemID)
+	case (r.Method == http.MethodGet || r.Method == http.MethodPost) && action == "derivations":
+		s.handleDerivations(w, r, itemID)
 	case r.Method == http.MethodPatch && action == "":
 		s.handleRecode(w, r, itemID)
 	case r.Method == http.MethodGet && action == "":
@@ -95,6 +98,27 @@ func (s *server) handleItem(w http.ResponseWriter, r *http.Request) {
 	default:
 		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
 	}
+}
+
+func (s *server) handleDerivations(w http.ResponseWriter, r *http.Request, itemID string) {
+	var edit *pipeline.FieldEdit
+	if r.Method == http.MethodPost {
+		var body pipeline.FieldEdit
+		err := json.NewDecoder(r.Body).Decode(&body)
+		if err != nil && err != io.EOF {
+			http.Error(w, err.Error(), http.StatusBadRequest)
+			return
+		}
+		if err == nil {
+			edit = &body
+		}
+	}
+	view, err := s.ap.Derivations(itemID, edit)
+	if err != nil {
+		writeErr(w, err)
+		return
+	}
+	writeJSON(w, view)
 }
 
 func (s *server) handleTiming(w http.ResponseWriter, r *http.Request, itemID string) {

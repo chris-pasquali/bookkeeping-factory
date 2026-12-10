@@ -276,16 +276,23 @@ func TestRenderedHashCoversThePayload(t *testing.T) {
 	}
 	changed := base
 	changed.Extraction.GSTAmount = decimal.RequireFromString("9.09")
-	a, err := renderedPayloadHash([]domain.Item{base})
+	a, err := renderedPayloadHash([]domain.Item{base}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
-	b, err := renderedPayloadHash([]domain.Item{changed})
+	b, err := renderedPayloadHash([]domain.Item{changed}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if a == b {
 		t.Fatal("rendered hash did not change when GST changed")
+	}
+	withDerivation, err := renderedPayloadHash([]domain.Item{base}, map[string]string{base.ID: "gst\tstated=10.00\tcomputed=10.00\n"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if withDerivation == a {
+		t.Fatal("rendered hash ignored the derivation view")
 	}
 	raw, err := json.Marshal([]string{base.ID})
 	if err != nil {
@@ -295,6 +302,74 @@ func TestRenderedHashCoversThePayload(t *testing.T) {
 	if a == hex.EncodeToString(sum[:]) {
 		t.Fatal("rendered hash collapsed to the item id")
 	}
+}
+
+func TestApprovalRecordsDerivationHash(t *testing.T) {
+	ap, _, mem := testAP(t)
+	item, err := ap.IngestDocument(context.Background(), clientA, "case-deriv", extract.Document{
+		ClientID: clientA,
+		Path:     "inline.txt",
+		Text:     invoiceText("INV-DERIV", "10.00", "110.00"),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	view, err := ap.Derivations(item.ID, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	gst, ok := derivationLine(view, "gst")
+	if !ok || gst.Stated != "10.00" || gst.Computed != "10.00" || !gst.Match {
+		t.Fatalf("gst %+v", gst)
+	}
+	approval, err := ap.BatchApprove(context.Background(), clientA, "op", []string{item.ID}, "attest the figures")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var found bool
+	for _, rec := range mem.ProvenanceFor(item.ID) {
+		if rec.Record["event"] != "derivation_attested" {
+			continue
+		}
+		found = true
+		if rec.Record["derivation_sha256"] != view.SHA256 {
+			t.Fatalf("provenance hash %v want %s", rec.Record["derivation_sha256"], view.SHA256)
+		}
+		if rec.Record["rendered"] != view.Rendered {
+			t.Fatal("provenance did not store the rendered derivation")
+		}
+		if rec.Record["approval"] != approval.ID {
+			t.Fatalf("approval id %v", rec.Record["approval"])
+		}
+	}
+	if !found {
+		t.Fatal("approval did not record the derivation")
+	}
+	if approval.RenderedPayloadSHA256 == "" {
+		t.Fatal("approval hash empty")
+	}
+	previewGST := "12.00"
+	preview, err := ap.Derivations(item.ID, &FieldEdit{GSTAmount: &previewGST})
+	if err != nil {
+		t.Fatal(err)
+	}
+	gst, ok = derivationLine(preview, "gst")
+	if !ok || gst.Stated != "12.00" || gst.Computed != "10.00" || gst.Match {
+		t.Fatalf("preview %+v", gst)
+	}
+	stored, _ := mem.GetItem(item.ID)
+	if stored.Extraction.GSTAmount.String() == "12" || stored.Extraction.GSTAmount.StringFixed(2) == "12.00" {
+		t.Fatal("preview wrote the item")
+	}
+}
+
+func derivationLine(view checks.DerivationView, id string) (checks.DerivationLine, bool) {
+	for _, line := range view.Lines {
+		if line.ID == id {
+			return line, true
+		}
+	}
+	return checks.DerivationLine{}, false
 }
 
 func asStatus(err error, target **HTTPStatusError) bool {
