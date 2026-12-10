@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useState } from "react";
+import { preferredPeriodId } from "./preferred-period";
 
 type Client = { id: string; name: string };
 type Item = {
@@ -195,7 +196,7 @@ export default function PlaybooksPage() {
   useEffect(() => {
     if (periods.length === 0) return;
     if (!periods.some((period) => period.id === periodID)) {
-      setPeriodID(periods[periods.length - 1]?.id ?? "");
+      setPeriodID(preferredPeriodId(periods));
     }
   }, [periods, periodID]);
 

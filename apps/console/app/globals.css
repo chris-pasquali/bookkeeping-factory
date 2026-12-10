@@ -381,7 +381,8 @@ textarea {
   }
 }
 
-.paper {
+/* .detail pre also sets a background. Match that specificity so the paper stays cream. */
+pre.paper {
   background: #f4f0e6;
   color: #1c1914;
   border: 1px solid #d9d0bc;

@@ -7,7 +7,7 @@
     "build": "next build",
     "start": "next start -p ${CONSOLE_PORT:-3000}",
     "typecheck": "tsc --noEmit",
-    "test": "node --test test/*.test.mjs"
+    "test": "node --experimental-strip-types --test test/*.test.mjs test/*.test.mts"
   },
   "dependencies": {
     "next": "^14.2.18",
