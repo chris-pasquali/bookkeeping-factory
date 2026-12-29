@@ -158,6 +158,14 @@ type ConsentRev struct {
 	ExpiresAt        time.Time `json:"expires_at"`
 }
 
+// GST accounting basis. Accrual uses the invoice date. Cash uses the payment date.
+const (
+	GSTBasisAccrual = "accrual"
+	GSTBasisCash    = "cash"
+	GSTCycleQuarter = "quarterly"
+	GSTCycleMonth   = "monthly"
+)
+
 // Client is a multi-tenant entity file owner.
 type Client struct {
 	ID            string `json:"id"`
@@ -166,8 +174,100 @@ type Client struct {
 	ABN           string `json:"abn"`
 	EntityType    string `json:"entity_type"`
 	GSTRegistered bool   `json:"gst_registered"`
+	GSTCycle      string `json:"gst_cycle,omitempty"`
+	GSTBasis      string `json:"gst_basis,omitempty"`
 	ConsentRevID  string `json:"consent_rev_id"`
 	Status        string `json:"status"`
+}
+
+// Sale is a GST-collected sales document used for BAS labels G1, G2, G3 and 1A.
+// It is not part of the AP review queue.
+type Sale struct {
+	ID            string          `json:"id"`
+	ClientID      string          `json:"client_id"`
+	InvoiceNumber string          `json:"invoice_number"`
+	CustomerName  string          `json:"customer_name"`
+	CustomerABN   string          `json:"customer_abn,omitempty"`
+	IssueDate     string          `json:"issue_date"`
+	PaymentDate   string          `json:"payment_date,omitempty"`
+	Description   string          `json:"description"`
+	AmountExGST   decimal.Decimal `json:"amount_ex_gst"`
+	GSTAmount     decimal.Decimal `json:"gst_amount"`
+	TotalIncGST   decimal.Decimal `json:"total_inc_gst"`
+	TaxCode       string          `json:"tax_code"`
+	Status        string          `json:"status"`
+}
+
+// CapitalPurchase is a capital acquisition used for BAS label G10.
+// It is kept off the 26-invoice AP review queue.
+type CapitalPurchase struct {
+	ID            string          `json:"id"`
+	ClientID      string          `json:"client_id"`
+	InvoiceNumber string          `json:"invoice_number"`
+	SupplierName  string          `json:"supplier_name"`
+	SupplierABN   string          `json:"supplier_abn"`
+	IssueDate     string          `json:"issue_date"`
+	PaymentDate   string          `json:"payment_date,omitempty"`
+	Description   string          `json:"description"`
+	AmountExGST   decimal.Decimal `json:"amount_ex_gst"`
+	GSTAmount     decimal.Decimal `json:"gst_amount"`
+	TotalIncGST   decimal.Decimal `json:"total_inc_gst"`
+	TaxCode       string          `json:"tax_code"`
+	Status        string          `json:"status"`
+}
+
+// PayrollLine is an optional PAYG source for BAS labels W1 and W2.
+// Amounts are only used when a fixture or a later payroll feed supplies them.
+type PayrollLine struct {
+	ID              string          `json:"id"`
+	ClientID        string          `json:"client_id"`
+	PayDate         string          `json:"pay_date"`
+	GrossWages      decimal.Decimal `json:"gross_wages"`
+	AmountsWithheld decimal.Decimal `json:"amounts_withheld"`
+	Description     string          `json:"description,omitempty"`
+}
+
+// ItemPayment records when an AP bill was paid, for cash-basis GST.
+type ItemPayment struct {
+	ItemID      string `json:"item_id"`
+	ClientID    string `json:"client_id"`
+	PaymentDate string `json:"payment_date"`
+}
+
+// BASExceptionNote is an operator note against a readiness finding.
+type BASExceptionNote struct {
+	FindingID string `json:"finding_id"`
+	Note      string `json:"note"`
+	ActorID   string `json:"actor_id"`
+	ActorRole string `json:"actor_role"`
+	At        string `json:"at"`
+}
+
+// BASSignoff is the registered-agent attestation that a workpaper is lodgement-ready.
+// It is not a lodgement.
+type BASSignoff struct {
+	AgentName       string `json:"agent_name"`
+	AgentRole       string `json:"agent_role"`
+	TPBRegistration string `json:"tpb_registration"`
+	Attested        bool   `json:"attested"`
+	PayloadSHA256   string `json:"payload_sha256"`
+	At              string `json:"at"`
+}
+
+// BASWorkflow is the persisted lifecycle for one client and BAS period.
+type BASWorkflow struct {
+	ClientID       string             `json:"client_id"`
+	PeriodID       string             `json:"period_id"`
+	State          string             `json:"state"`
+	GSTBasis       string             `json:"gst_basis"`
+	AssemblyHash   string             `json:"assembly_hash"`
+	SourceHash     string             `json:"source_hash"`
+	AssembledAt    string             `json:"assembled_at,omitempty"`
+	SubmittedAt    string             `json:"submitted_at,omitempty"`
+	ReopenedAt     string             `json:"reopened_at,omitempty"`
+	ReopenReason   string             `json:"reopen_reason,omitempty"`
+	ExceptionNotes []BASExceptionNote `json:"exception_notes,omitempty"`
+	Signoff        *BASSignoff        `json:"signoff,omitempty"`
 }
 
 // Account describes a chart-of-accounts line for CHK-ACCT-VALID.

@@ -43,10 +43,21 @@ test("console page is keyboard-first review surface", () => {
 test("no lodge/pay/finalise in console sources", () => {
   const page = readFileSync(join(root, "app/page.tsx"), "utf8");
   const playbooks = readFileSync(join(root, "app/playbooks/page.tsx"), "utf8");
+  const bas = readFileSync(join(root, "app/bas/page.tsx"), "utf8");
+  const layout = readFileSync(join(root, "app/layout.tsx"), "utf8");
   assert.doesNotMatch(page, /Lodge|Finalise|Finalize|PayBill/);
   assert.doesNotMatch(playbooks, /Lodge|Finalise|Finalize|PayBill/);
+  assert.doesNotMatch(bas, /LodgeBAS|SubmitBAS|PayBill|FinalisePeriod/);
   assert.match(playbooks, /playbook-version/);
   assert.match(playbooks, /registered agent/);
   assert.match(playbooks, /not a lodgement/);
   assert.match(playbooks, /Australia\/Sydney/);
+  assert.match(layout, /href="\/bas"/);
+  assert.match(bas, /Run BAS automation/);
+  assert.match(bas, /Submit for Sign-off/);
+  assert.match(bas, /Registered Agent Sign-off/);
+  assert.match(bas, /Lodgement-ready workpaper/);
+  assert.match(bas, /Nothing here is lodged with the ATO/);
+  assert.match(bas, /data-testid="bas-labels"/);
+  assert.match(bas, /data-testid="bas-derivation"/);
 });

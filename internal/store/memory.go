@@ -26,6 +26,11 @@ type Memory struct {
 	payments   []domain.SupplierPayment
 	timings    []Timing
 	lastHash   map[string]string // clientID -> last provenance hash
+	sales      map[string]domain.Sale
+	capital    map[string]domain.CapitalPurchase
+	payroll    map[string]domain.PayrollLine
+	itemPays   map[string]domain.ItemPayment
+	workflows  map[string]domain.BASWorkflow
 }
 
 type Timing struct {
@@ -45,6 +50,11 @@ func NewMemory() *Memory {
 		accounts:  map[string]map[string]domain.Account{},
 		suppliers: map[string]map[string]domain.SupplierMaster{},
 		lastHash:  map[string]string{},
+		sales:     map[string]domain.Sale{},
+		capital:   map[string]domain.CapitalPurchase{},
+		payroll:   map[string]domain.PayrollLine{},
+		itemPays:  map[string]domain.ItemPayment{},
+		workflows: map[string]domain.BASWorkflow{},
 	}
 	m.seedDefaults()
 	return m
@@ -58,15 +68,18 @@ func (m *Memory) seedDefaults() {
 	c3 := "01JBKFAC000000000000000103"
 	m.clients[c1] = domain.Client{
 		ID: c1, TenantID: tenant, Name: "Harbour & Co Consulting Pty Ltd", ABN: "33102417032",
-		EntityType: "company", GSTRegistered: true, ConsentRevID: "consent-1", Status: "active",
+		EntityType: "company", GSTRegistered: true, GSTCycle: domain.GSTCycleQuarter, GSTBasis: domain.GSTBasisAccrual,
+		ConsentRevID: "consent-1", Status: "active",
 	}
 	m.clients[c2] = domain.Client{
 		ID: c2, TenantID: tenant, Name: "Redgum Hospitality Pty Ltd", ABN: "45678912371",
-		EntityType: "company", GSTRegistered: true, ConsentRevID: "consent-2", Status: "active",
+		EntityType: "company", GSTRegistered: true, GSTCycle: domain.GSTCycleQuarter, GSTBasis: domain.GSTBasisCash,
+		ConsentRevID: "consent-2", Status: "active",
 	}
 	m.clients[c3] = domain.Client{
 		ID: c3, TenantID: tenant, Name: "Banksia Family Law Pty Ltd", ABN: "30111222361",
-		EntityType: "company", GSTRegistered: true, ConsentRevID: "consent-3", Status: "active",
+		EntityType: "company", GSTRegistered: true, GSTCycle: domain.GSTCycleQuarter, GSTBasis: domain.GSTBasisAccrual,
+		ConsentRevID: "consent-3", Status: "active",
 	}
 	now := time.Now().UTC()
 	m.consents["consent-1"] = domain.ConsentRev{
@@ -442,6 +455,133 @@ func (m *Memory) Client(id string) (domain.Client, bool) {
 	defer m.mu.RUnlock()
 	c, ok := m.clients[id]
 	return c, ok
+}
+
+func (m *Memory) UpsertClient(c domain.Client) error {
+	if c.ID == "" {
+		return errors.New("client id is required")
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.clients[c.ID] = c
+	return nil
+}
+
+func (m *Memory) ListSales(clientID string) []domain.Sale {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	out := []domain.Sale{}
+	for _, s := range m.sales {
+		if clientID != "" && s.ClientID != clientID {
+			continue
+		}
+		out = append(out, s)
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].ID < out[j].ID })
+	return out
+}
+
+func (m *Memory) UpsertSale(s domain.Sale) error {
+	if s.ID == "" || s.ClientID == "" {
+		return errors.New("sale id and client_id are required")
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.sales[s.ID] = s
+	return nil
+}
+
+func (m *Memory) ListCapitalPurchases(clientID string) []domain.CapitalPurchase {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	out := []domain.CapitalPurchase{}
+	for _, p := range m.capital {
+		if clientID != "" && p.ClientID != clientID {
+			continue
+		}
+		out = append(out, p)
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].ID < out[j].ID })
+	return out
+}
+
+func (m *Memory) UpsertCapitalPurchase(p domain.CapitalPurchase) error {
+	if p.ID == "" || p.ClientID == "" {
+		return errors.New("capital purchase id and client_id are required")
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.capital[p.ID] = p
+	return nil
+}
+
+func (m *Memory) ListPayroll(clientID string) []domain.PayrollLine {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	out := []domain.PayrollLine{}
+	for _, p := range m.payroll {
+		if clientID != "" && p.ClientID != clientID {
+			continue
+		}
+		out = append(out, p)
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].ID < out[j].ID })
+	return out
+}
+
+func (m *Memory) UpsertPayroll(p domain.PayrollLine) error {
+	if p.ID == "" || p.ClientID == "" {
+		return errors.New("payroll id and client_id are required")
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.payroll[p.ID] = p
+	return nil
+}
+
+func (m *Memory) ListItemPayments(clientID string) []domain.ItemPayment {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	out := []domain.ItemPayment{}
+	for _, p := range m.itemPays {
+		if clientID != "" && p.ClientID != clientID {
+			continue
+		}
+		out = append(out, p)
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].ItemID < out[j].ItemID })
+	return out
+}
+
+func (m *Memory) UpsertItemPayment(p domain.ItemPayment) error {
+	if p.ItemID == "" || p.ClientID == "" {
+		return errors.New("item payment requires item_id and client_id")
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.itemPays[p.ItemID] = p
+	return nil
+}
+
+func workflowKey(clientID, periodID string) string {
+	return clientID + ":" + periodID
+}
+
+func (m *Memory) GetBASWorkflow(clientID, periodID string) (domain.BASWorkflow, bool) {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	w, ok := m.workflows[workflowKey(clientID, periodID)]
+	return w, ok
+}
+
+func (m *Memory) SaveBASWorkflow(w domain.BASWorkflow) error {
+	if w.ClientID == "" || w.PeriodID == "" {
+		return errors.New("bas workflow requires client_id and period_id")
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.workflows[workflowKey(w.ClientID, w.PeriodID)] = w
+	return nil
 }
 
 func (m *Memory) ListClients() []domain.Client {

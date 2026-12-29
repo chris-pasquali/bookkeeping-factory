@@ -114,6 +114,9 @@ func newServer() (*server, error) {
 	if err := synth.InstallSupplierMaster(st, vault); err != nil {
 		return nil, err
 	}
+	if err := synth.InstallBASSources(st); err != nil {
+		return nil, err
+	}
 	var threshold decimal.Decimal
 	if raw := strings.TrimSpace(os.Getenv("FRAUD_APPROVAL_THRESHOLD")); raw != "" {
 		threshold, err = decimal.NewFromString(raw)
@@ -226,6 +229,8 @@ func (s *server) handler() http.Handler {
 	mux.HandleFunc("/api/staged", s.handleStaged)
 	mux.HandleFunc("/api/playbooks", s.handlePlaybooks)
 	mux.HandleFunc("/api/playbooks/", s.handlePlaybook)
+	mux.HandleFunc("/api/bas", s.handleBAS)
+	mux.HandleFunc("/api/bas/", s.handleBAS)
 	return withCORS(withAuth(s.apiToken, mux))
 }
 

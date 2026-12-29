@@ -18,13 +18,29 @@ type Period struct {
 	End   time.Time
 }
 
-var periodPattern = regexp.MustCompile(`^(\d{4})-(\d{2})-Q([1-4])$`)
+var (
+	periodPattern = regexp.MustCompile(`^(\d{4})-(\d{2})-Q([1-4])$`)
+	monthPattern  = regexp.MustCompile(`^(\d{4})-(\d{2})-M(0[1-9]|1[0-2])$`)
+)
 
-// ParsePeriod reads an id such as 2026-27-Q2.
+// ParsePeriod reads an id such as 2026-27-Q2 or 2026-27-M11.
 func ParsePeriod(id string) (Period, error) {
+	if m := monthPattern.FindStringSubmatch(id); m != nil {
+		var fy, suffix, month int
+		if _, err := fmt.Sscan(m[1], &fy); err != nil {
+			return Period{}, errStatus(400, "period id must look like 2026-27-Q2 or 2026-27-M11")
+		}
+		if _, err := fmt.Sscan(m[2], &suffix); err != nil || suffix != (fy+1)%100 {
+			return Period{}, errStatus(400, "period id must look like 2026-27-Q2 or 2026-27-M11")
+		}
+		if _, err := fmt.Sscan(m[3], &month); err != nil {
+			return Period{}, errStatus(400, "period id must look like 2026-27-Q2 or 2026-27-M11")
+		}
+		return monthPeriod(fy, time.Month(month)), nil
+	}
 	m := periodPattern.FindStringSubmatch(id)
 	if m == nil {
-		return Period{}, errStatus(400, "period id must look like 2026-27-Q2")
+		return Period{}, errStatus(400, "period id must look like 2026-27-Q2 or 2026-27-M11")
 	}
 	var fy int
 	if _, err := fmt.Sscan(m[1], &fy); err != nil {
@@ -36,6 +52,18 @@ func ParsePeriod(id string) (Period, error) {
 	}
 	quarter := int(m[3][0] - '0')
 	return periodFor(fy, quarter), nil
+}
+
+func monthPeriod(fy int, month time.Month) Period {
+	year := fy
+	if month < time.July {
+		year = fy + 1
+	}
+	start := time.Date(year, month, 1, 0, 0, 0, 0, time.UTC)
+	end := start.AddDate(0, 1, -1)
+	id := fmt.Sprintf("%d-%02d-M%02d", fy, (fy+1)%100, int(month))
+	label := fmt.Sprintf("%s %d · %s – %s", month.String(), year, start.Format("2 Jan 2006"), end.Format("2 Jan 2006"))
+	return Period{ID: id, Label: label, Start: start, End: end}
 }
 
 // PeriodContaining returns the Australian BAS quarter that holds day.

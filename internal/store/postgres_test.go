@@ -30,6 +30,25 @@ func TestSupplierMasterMigration(t *testing.T) {
 	}
 }
 
+func TestBASMigration(t *testing.T) {
+	b, err := os.ReadFile("../../migrations/004_bas.sql")
+	if err != nil {
+		t.Fatal(err)
+	}
+	sql := strings.ToLower(string(b))
+	for _, needle := range []string{
+		"create table if not exists sale",
+		"create table if not exists capital_purchase",
+		"create table if not exists payroll_line",
+		"create table if not exists bas_workflow",
+		"gst_basis",
+	} {
+		if !strings.Contains(sql, needle) {
+			t.Fatalf("migration missing %s", needle)
+		}
+	}
+}
+
 func TestAppendOnlyMigration(t *testing.T) {
 	b, err := os.ReadFile("../../migrations/002_append_only.sql")
 	if err != nil {

@@ -11,6 +11,7 @@ import (
 
 	"github.com/chris-pasquali/bookkeeping-factory/internal/extract"
 	"github.com/chris-pasquali/bookkeeping-factory/internal/intake"
+	"github.com/chris-pasquali/bookkeeping-factory/internal/synth"
 )
 
 // shouldLoad reports invoice inputs. Sidecars (.extract.json, .truth.json),
@@ -117,6 +118,9 @@ func (s *server) seedFixtures(dir string) (int, int, error) {
 			return loaded, skipped, err
 		}
 		loaded++
+	}
+	if err := synth.InstallBASSources(s.store); err != nil {
+		return loaded, skipped, err
 	}
 	return loaded, skipped, nil
 }

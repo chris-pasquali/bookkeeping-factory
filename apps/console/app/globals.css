@@ -487,3 +487,89 @@ dd.mismatch {
   font-size: 0.72rem;
   margin-top: 0.15rem;
 }
+
+.bas-page {
+  display: grid;
+  gap: 1rem;
+}
+
+.bas-page .banner {
+  margin: 0;
+  padding: 0.75rem 1rem;
+  color: var(--muted);
+}
+
+.fail-banner {
+  color: var(--fail);
+}
+
+.stepper {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  list-style: none;
+  margin: 0;
+  padding: 0.75rem 1rem;
+}
+
+.stepper li {
+  border: 1px solid var(--line);
+  padding: 0.35rem 0.6rem;
+  font-family: var(--mono);
+  font-size: 0.75rem;
+  color: var(--muted);
+}
+
+.stepper li[data-active="true"] {
+  border-color: var(--accent);
+  color: var(--focus);
+}
+
+.bas-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-family: var(--mono);
+  font-size: 0.8rem;
+}
+
+.bas-table th,
+.bas-table td {
+  text-align: left;
+  padding: 0.4rem 0.7rem;
+  border-bottom: 1px solid var(--line);
+}
+
+.bas-table tr[data-selected="true"] {
+  background: #243328;
+}
+
+.bas-table tbody tr {
+  cursor: pointer;
+}
+
+.findings {
+  list-style: none;
+  margin: 0;
+  padding: 0.5rem 1rem 1rem;
+  display: grid;
+  gap: 0.45rem;
+}
+
+.findings li.block {
+  color: var(--fail);
+}
+
+.findings li.warn {
+  color: #f0d48a;
+}
+
+.bas-page .meta {
+  padding: 0 1rem 0.75rem;
+  color: var(--muted);
+  font-family: var(--mono);
+  font-size: 0.8rem;
+}
+
+.bas-page a {
+  color: var(--focus);
+}
