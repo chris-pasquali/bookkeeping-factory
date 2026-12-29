@@ -184,6 +184,13 @@ func TestPeriodsMatchTheBASYear(t *testing.T) {
 	if _, err := ParsePeriod("2026-99-Q2"); err == nil {
 		t.Fatal("bad period id accepted")
 	}
+	month, err := ParsePeriod("2026-27-M11")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !month.Contains(time.Date(2026, 11, 1, 0, 0, 0, 0, time.UTC)) || month.Contains(time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC)) {
+		t.Fatalf("month bounds %+v", month)
+	}
 }
 
 func stationeryItem() domain.Item {

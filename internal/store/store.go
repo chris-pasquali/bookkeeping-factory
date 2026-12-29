@@ -27,7 +27,18 @@ type Store interface {
 	TextsForTFNScan() []string
 	Client(id string) (domain.Client, bool)
 	ListClients() []domain.Client
+	UpsertClient(c domain.Client) error
 	ActiveConsent(clientID string, at time.Time) (domain.ConsentRev, bool)
+	ListSales(clientID string) []domain.Sale
+	UpsertSale(s domain.Sale) error
+	ListCapitalPurchases(clientID string) []domain.CapitalPurchase
+	UpsertCapitalPurchase(p domain.CapitalPurchase) error
+	ListPayroll(clientID string) []domain.PayrollLine
+	UpsertPayroll(p domain.PayrollLine) error
+	ListItemPayments(clientID string) []domain.ItemPayment
+	UpsertItemPayment(p domain.ItemPayment) error
+	GetBASWorkflow(clientID, periodID string) (domain.BASWorkflow, bool)
+	SaveBASWorkflow(w domain.BASWorkflow) error
 	// Supplier master and payment history are keyed by client_id.
 	// An empty clientID returns nothing, so a caller cannot list every client.
 	ListSuppliers(clientID string) []domain.SupplierMaster

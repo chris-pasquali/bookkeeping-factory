@@ -34,7 +34,7 @@ make demo          # terminal 1 — sample firm on :8080
 make run-console   # terminal 2 — review console on :3000
 ```
 
-Open http://localhost:3000. The sample is three Australian clients (a Sydney consultancy, a Melbourne cafe group, a Brisbane law firm) and 26 supplier bills: clean tax invoices, a GST-free food bill, a BAS-excluded stamp duty bill, one example of each Phase 0 check failure, and six fraud cases (a changed-BSB letter, a lookalike supplier, an ABN name that does not match ABN Lookup, a cancelled ABN charging GST, a near-duplicate, and a split just under the approval threshold).
+Open http://localhost:3000. The sample is three Australian clients (a Sydney consultancy, a Melbourne cafe group, a Brisbane law firm) and 26 supplier bills: clean tax invoices, a GST-free food bill, a BAS-excluded stamp duty bill, one example of each Phase 0 check failure, and six fraud cases (a changed-BSB letter, a lookalike supplier, an ABN name that does not match ABN Lookup, a cancelled ABN charging GST, a near-duplicate, and a split just under the approval threshold). The BAS page at http://localhost:3000/bas assembles a lodgement-ready workpaper for a quarterly or monthly period. It does not lodge, pay, or finalise.
 
 `make up` and `make migrate` need a local Docker engine and are not used by this demo. `make test`, `make scorecard`, `make eval`, and `make lint` do not need Docker.
 

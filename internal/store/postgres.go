@@ -558,8 +558,8 @@ func (p *Postgres) Client(id string) (domain.Client, bool) {
 	var c domain.Client
 	var consent *string
 	err := p.pool.QueryRow(context.Background(), `
-		SELECT id, tenant_id, name, COALESCE(abn,''), entity_type, gst_registered, consent_rev_id, status
-		FROM client WHERE id=$1`, id).Scan(&c.ID, &c.TenantID, &c.Name, &c.ABN, &c.EntityType, &c.GSTRegistered, &consent, &c.Status)
+		SELECT id, tenant_id, name, COALESCE(abn,''), entity_type, gst_registered, COALESCE(gst_cycle,'quarterly'), COALESCE(gst_basis,'accrual'), consent_rev_id, status
+		FROM client WHERE id=$1`, id).Scan(&c.ID, &c.TenantID, &c.Name, &c.ABN, &c.EntityType, &c.GSTRegistered, &c.GSTCycle, &c.GSTBasis, &consent, &c.Status)
 	if err != nil {
 		return domain.Client{}, false
 	}
@@ -571,7 +571,7 @@ func (p *Postgres) Client(id string) (domain.Client, bool) {
 
 func (p *Postgres) ListClients() []domain.Client {
 	rows, err := p.pool.Query(context.Background(), `
-		SELECT id, tenant_id, name, COALESCE(abn,''), entity_type, gst_registered, consent_rev_id, status
+		SELECT id, tenant_id, name, COALESCE(abn,''), entity_type, gst_registered, COALESCE(gst_cycle,'quarterly'), COALESCE(gst_basis,'accrual'), consent_rev_id, status
 		FROM client ORDER BY id`)
 	if err != nil {
 		return nil
@@ -581,7 +581,7 @@ func (p *Postgres) ListClients() []domain.Client {
 	for rows.Next() {
 		var c domain.Client
 		var consent *string
-		if err := rows.Scan(&c.ID, &c.TenantID, &c.Name, &c.ABN, &c.EntityType, &c.GSTRegistered, &consent, &c.Status); err != nil {
+		if err := rows.Scan(&c.ID, &c.TenantID, &c.Name, &c.ABN, &c.EntityType, &c.GSTRegistered, &c.GSTCycle, &c.GSTBasis, &consent, &c.Status); err != nil {
 			return out
 		}
 		if consent != nil {

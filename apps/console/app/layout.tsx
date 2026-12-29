@@ -16,6 +16,7 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
             <nav className="nav">
               <a href="/">Review</a>
               <a href="/playbooks">Playbooks</a>
+              <a href="/bas">BAS</a>
             </nav>
           </div>
           <div className="hint">j/k move · x/space select · e edit · r reject · Cmd/Ctrl+Enter approve · Esc clear</div>
