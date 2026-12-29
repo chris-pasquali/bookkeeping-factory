@@ -241,6 +241,8 @@ export default function PlaybooksPage() {
   const steps = preview?.steps ?? [];
   const currentIndex = steps.findIndex((step) => !step.recorded);
   const current = currentIndex >= 0 ? steps[currentIndex] : undefined;
+  const recordedCount = steps.filter((step) => step.recorded).length;
+  const progressPct = steps.length === 0 ? 0 : Math.round((recordedCount / steps.length) * 100);
   const agentReady = attested && agentName.trim() !== "" && tpb.trim() !== "";
 
   const record = useCallback(async () => {
@@ -287,9 +289,19 @@ export default function PlaybooksPage() {
   }, [book, current, agentReady, choice, note, clientID, mode, itemID, periodID, agentName, tpb, refreshPreview]);
 
   return (
+    <div>
+      <div className="page-head">
+        <div>
+          <h1>GST & BAS Rule-out Playbooks</h1>
+          <p>A registered agent records each step. This is a working paper, not a lodgement.</p>
+        </div>
+      </div>
     <div className="layout">
       <section className="panel">
         <h2>Playbook</h2>
+        <div className="agent-card" style={{ margin: "0.85rem 1rem 0" }}>
+          Role: registered agent. Enter your name, TPB registration, and attestation before recording a step.
+        </div>
         <div className="filters">
           <label>
             Walk
@@ -396,6 +408,16 @@ export default function PlaybooksPage() {
               Playbook {book.id} version {book.version}, effective {auDate(book.effective_from)}. Role: registered agent.
             </p>
           )}
+          {steps.length > 0 && (
+            <div>
+              <div className="meta">
+                {recordedCount} of {steps.length} steps recorded
+              </div>
+              <div className="progress" data-testid="playbook-progress" aria-valuemin={0} aria-valuemax={100} aria-valuenow={progressPct} role="progressbar">
+                <span style={{ width: `${progressPct}%` }} />
+              </div>
+            </div>
+          )}
           <div className="banner working" data-testid="playbook-banner">
             Working paper only. A registered agent records each step. Nothing on this screen is lodged, paid, or finalised.
           </div>
@@ -425,7 +447,12 @@ export default function PlaybooksPage() {
                   </div>
                   <p>{step.question}</p>
                   {step.resolution === "deterministic" && step.detail && <p className="outcome">{step.detail}</p>}
-                  {step.check_id && <div className="meta">{step.check_id}</div>}
+                  {step.check_id && <div className="rule-id">{step.check_id}</div>}
+                  {outcome && (
+                    <span className={`badge ${outcome === "ruled_out" ? "pass" : outcome === "present" ? "fail" : outcome === "blocked" ? "warn" : "info"}`}>
+                      {shownOutcome(step, outcome)}
+                    </span>
+                  )}
                   {step.recorded && (
                     <div className="meta">
                       Recorded {step.recorded.playbook_version}
@@ -489,6 +516,7 @@ export default function PlaybooksPage() {
           {book && <p className="footer-note">{book.boundary}</p>}
         </div>
       </section>
+    </div>
     </div>
   );
 }
