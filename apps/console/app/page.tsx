@@ -138,7 +138,7 @@ const STATUSES = [
 
 const STATUS_LABEL: Record<string, string> = {
   all: "All statuses",
-  pending_review: "Pending review",
+  pending_review: "Needs review",
   blocked: "Blocked",
   staged: "Staged drafts",
   rejected: "Rejected",
@@ -147,12 +147,12 @@ const STATUS_LABEL: Record<string, string> = {
 };
 
 const CHECK_LABEL: Record<string, string> = {
-  "CHK-INV-FIELDS": "Tax invoice fields",
-  "CHK-INV-1000": "Buyer identity ($1,000)",
-  "CHK-GST-ARITH": "GST arithmetic",
+  "CHK-INV-FIELDS": "Missing tax invoice fields",
+  "CHK-INV-1000": "Buyer identity missing ($1,000+)",
+  "CHK-GST-ARITH": "GST mismatch",
   "CHK-GST-ABN": "Supplier GST registration",
-  "CHK-DUP-PAYMENT": "Duplicate payment",
-  "CHK-ACCT-VALID": "Account and tax code",
+  "CHK-DUP-PAYMENT": "Possible duplicate payment",
+  "CHK-ACCT-VALID": "Account or tax code issue",
   "CHK-FRAUD-BANK": "Bank details changed",
   "CHK-FRAUD-NEW": "New supplier",
   "CHK-FRAUD-LOOKALIKE": "Lookalike supplier",
@@ -165,6 +165,20 @@ const CHECK_LABEL: Record<string, string> = {
   "CHK-FRAUD-DATE": "Weekend, holiday, or future date",
   "CHK-FRAUD-REMIT": "Payment instruction",
 };
+
+const REASON_LABEL: Record<string, string> = {
+  "wrong-account": "Wrong account",
+  "gst-treatment": "GST treatment",
+  "wrong-supplier": "Wrong supplier",
+  duplicate: "Duplicate",
+  "extraction-error": "Extraction error",
+  "needs-client-info": "Needs client information",
+  "supplier-confirmed": "Supplier confirmed",
+  "not-fraud": "Not fraud",
+  other: "Other",
+};
+
+type WorkbenchTab = "review" | "source" | "fraud" | "audit";
 
 const FACT_LABEL: Record<string, string> = {
   stated_gst: "Stated GST",
@@ -483,6 +497,41 @@ function statusFor(kind: DecisionKind): string {
   }
 }
 
+function statusTone(status: string): string {
+  switch (status) {
+    case "pending_review":
+      return "attention";
+    case "blocked":
+      return "blocked";
+    case "staged":
+    case "approved":
+      return "staged";
+    case "rejected":
+      return "blocked";
+    case "deferred":
+    case "awaiting_client":
+      return "info";
+    default:
+      return "draft";
+  }
+}
+
+function matchesSearch(item: Item, query: string, clientName: string): boolean {
+  if (!query) return true;
+  const hay = [
+    item.extraction.supplier_name,
+    item.extraction.invoice_number,
+    item.extraction.supplier_abn,
+    item.extraction.description,
+    clientName,
+    item.id,
+  ]
+    .filter(Boolean)
+    .join(" ")
+    .toLowerCase();
+  return hay.includes(query);
+}
+
 function draftFrom(extraction: Extraction): Draft {
   return {
     supplier_name: extraction.supplier_name ?? "",
@@ -537,6 +586,8 @@ export default function ReviewPage() {
   const [preview, setPreview] = useState<DerivationView | null>(null);
   const [clientFilter, setClientFilter] = useState("all");
   const [statusFilter, setStatusFilter] = useState("all");
+  const [search, setSearch] = useState("");
+  const [tab, setTab] = useState<WorkbenchTab>("review");
   const [selectedID, setSelectedID] = useState<string | null>(null);
   const [checked, setChecked] = useState<Record<string, boolean>>({});
   const [attest, setAttest] = useState(false);
@@ -589,14 +640,31 @@ export default function ReviewPage() {
     [clients],
   );
 
+  const scoped = useMemo(() => {
+    const query = search.trim().toLowerCase();
+    return items.filter((it) => {
+      if (clientFilter !== "all" && it.client_id !== clientFilter) return false;
+      return matchesSearch(it, query, clientName(it.client_id));
+    });
+  }, [items, clientFilter, search, clientName]);
+
   const visible = useMemo(
     () =>
-      items.filter((it) => {
-        if (clientFilter !== "all" && it.client_id !== clientFilter) return false;
+      scoped.filter((it) => {
         if (statusFilter !== "all" && it.status !== statusFilter) return false;
         return true;
       }),
-    [items, clientFilter, statusFilter],
+    [scoped, statusFilter],
+  );
+
+  const kpi = useMemo(
+    () => ({
+      needs: scoped.filter((it) => it.status === "pending_review").length,
+      blocked: scoped.filter((it) => it.status === "blocked").length,
+      staged: scoped.filter((it) => isStaged(it.status)).length,
+      total: scoped.length,
+    }),
+    [scoped],
   );
 
   const current = visible.find((it) => it.id === selectedID) ?? visible[0];
@@ -604,6 +672,7 @@ export default function ReviewPage() {
 
   useEffect(() => {
     openedAt.current = Date.now();
+    setTab(current && fraudChecks(current).length > 0 ? "fraud" : "review");
   }, [current?.id]);
 
   useEffect(() => {
@@ -873,6 +942,7 @@ export default function ReviewPage() {
         toggleChecked(current, !checked[current.id]);
       } else if (e.key === "e" && current && !isStaged(current.status)) {
         setEditing(true);
+        setTab("source");
       } else if (e.key === "r" && current) {
         void decide("reject");
       } else if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) {
@@ -904,48 +974,89 @@ export default function ReviewPage() {
       digits(current.extraction.buyer_abn).length === 11 &&
       digits(current.extraction.buyer_abn) !== digits(clientRecord.abn),
   );
+  const approveBlockedReason = !attest
+    ? "Tick the attestation before approving. You are confirming you reviewed the invoice on screen."
+    : selectedIds.length === 0
+      ? "Select at least one pending invoice for a single client."
+      : current && fraudBlocks(current) && selectedIds.includes(current.id)
+        ? "A blocking fraud flag cannot be batch-approved. Use Fraud & Risk to record an override."
+        : "";
 
   return (
+    <div>
+      <div className="page-head">
+        <div>
+          <h1>Invoice Queue & Review Workbench</h1>
+          <p>Work one client at a time. Approval stages a Xero draft bill. Nothing is paid or lodged.</p>
+        </div>
+      </div>
+      <div className="kpi-bar" data-testid="kpi-bar">
+        <button type="button" className="kpi needs" aria-pressed={statusFilter === "pending_review"} onClick={() => setStatusFilter("pending_review")}>
+          <span className="kpi-label">Needs Review</span>
+          <span className="kpi-value">{kpi.needs}</span>
+        </button>
+        <button type="button" className="kpi blocked" aria-pressed={statusFilter === "blocked"} onClick={() => setStatusFilter("blocked")}>
+          <span className="kpi-label">Blocked / Fraud</span>
+          <span className="kpi-value">{kpi.blocked}</span>
+        </button>
+        <button type="button" className="kpi staged" aria-pressed={statusFilter === "staged"} onClick={() => setStatusFilter("staged")}>
+          <span className="kpi-label">Staged Drafts</span>
+          <span className="kpi-value">{kpi.staged}</span>
+        </button>
+        <button type="button" className="kpi" aria-pressed={statusFilter === "all"} onClick={() => setStatusFilter("all")}>
+          <span className="kpi-label">Total Queue</span>
+          <span className="kpi-value">{kpi.total}</span>
+        </button>
+      </div>
+      <div className="toolbar">
+        <label>
+          Client
+          <select
+            data-testid="client-filter"
+            value={clientFilter}
+            onChange={(e) => {
+              setClientFilter(e.target.value);
+              setChecked({});
+            }}
+          >
+            <option value="all">All clients</option>
+            {clients.map((c) => (
+              <option key={c.id} value={c.id}>
+                {c.name}
+              </option>
+            ))}
+          </select>
+        </label>
+        <label>
+          Status
+          <select
+            data-testid="status-filter"
+            value={statusFilter}
+            onChange={(e) => setStatusFilter(e.target.value)}
+          >
+            {STATUSES.map((s) => (
+              <option key={s} value={s}>
+                {STATUS_LABEL[s] ?? s}
+              </option>
+            ))}
+          </select>
+        </label>
+        <label className="grow">
+          Search
+          <input
+            data-testid="queue-search"
+            value={search}
+            onChange={(e) => setSearch(e.target.value)}
+            placeholder="Supplier, invoice number, or ABN"
+          />
+        </label>
+        <button type="button" data-testid="select-all-clean" onClick={selectAllClean}>
+          Select all clean ({cleanInView.length})
+        </button>
+      </div>
     <div className="layout">
       <section className="panel">
         <h2>Review queue ({visible.length})</h2>
-        <div className="filters">
-          <label>
-            Client
-            <select
-              data-testid="client-filter"
-              value={clientFilter}
-              onChange={(e) => {
-                setClientFilter(e.target.value);
-                setChecked({});
-              }}
-            >
-              <option value="all">All clients</option>
-              {clients.map((c) => (
-                <option key={c.id} value={c.id}>
-                  {c.name}
-                </option>
-              ))}
-            </select>
-          </label>
-          <label>
-            Status
-            <select
-              data-testid="status-filter"
-              value={statusFilter}
-              onChange={(e) => setStatusFilter(e.target.value)}
-            >
-              {STATUSES.map((s) => (
-                <option key={s} value={s}>
-                  {STATUS_LABEL[s] ?? s}
-                </option>
-              ))}
-            </select>
-          </label>
-          <button type="button" data-testid="select-all-clean" onClick={selectAllClean}>
-            Select all clean ({cleanInView.length})
-          </button>
-        </div>
         {error && items.length > 0 && (
           <div className="banner" role="alert" data-testid="action-error">
             {error}
@@ -968,7 +1079,7 @@ export default function ReviewPage() {
           </div>
         )}
         {!error && items.length > 0 && visible.length === 0 && (
-          <div className="empty">No items match this client and status.</div>
+          <div className="empty">No items match this client, status, and search.</div>
         )}
         <ul className="list" role="listbox" aria-label="Review items">
           {visible.map((it) => {
@@ -993,15 +1104,19 @@ export default function ReviewPage() {
                   <strong>{it.extraction.supplier_name || it.id}</strong>
                 </div>
                 <div className="meta">
-                  {it.extraction.invoice_number || "—"}
+                  <span className="client-chip">{clientName(it.client_id)}</span>
                   {" · "}
-                  {it.extraction.issue_date ? auDate(it.extraction.issue_date) : "—"}
+                  <span className="invoice-no">{it.extraction.invoice_number || "—"}</span>
                   {" · "}
-                  {aud(it.extraction.total_inc_gst)}
+                  <span className="date">{it.extraction.issue_date ? auDate(it.extraction.issue_date) : "—"}</span>
+                </div>
+                <div className="queue-amounts">
+                  <span className="money">{aud(it.extraction.total_inc_gst)}</span>
+                  <span className="money">GST {aud(it.extraction.gst_amount)}</span>
                 </div>
                 <div className="meta">
                   <span className={`badge ${failed.length ? "fail" : "pass"}`}>
-                    {failed.length ? failed.map((c) => checkLabel(c.check_id)).join(", ") : "pass"}
+                    {failed.length ? failed.map((c) => checkLabel(c.check_id)).join(", ") : "Ready"}
                   </span>
                   {fraudBlocks(it) && (
                     <span className="badge fraud" data-testid="fraud-badge">
@@ -1013,8 +1128,7 @@ export default function ReviewPage() {
                       Fraud warning
                     </span>
                   )}
-                  <span className="badge">{STATUS_LABEL[it.status] ?? it.status}</span>
-                  <span>{clientName(it.client_id)}</span>
+                  <span className={`badge ${statusTone(it.status)}`}>{STATUS_LABEL[it.status] ?? it.status}</span>
                 </div>
               </li>
             );
@@ -1023,376 +1137,432 @@ export default function ReviewPage() {
       </section>
 
       <section className="panel detail-panel">
-        <h2>Item detail</h2>
+        <h2>Review workbench</h2>
         {!current ? (
           <div className="empty">{visible.length === 0 ? "Nothing in this view." : "Select an item"}</div>
         ) : (
           <div className="detail">
-            <div className="actions">
-              <label className="attest">
-                <input
-                  type="checkbox"
-                  checked={attest}
-                  onChange={(e) => setAttest(e.target.checked)}
-                />
-                I attest I reviewed the invoice on screen
-              </label>
-              <label>
-                Reviewer
-                <input
-                  data-testid="reviewer"
-                  value={reviewer}
-                  placeholder="Your name"
-                  onChange={(e) => setReviewer(e.target.value)}
-                />
-              </label>
-              <button
-                className="primary"
-                data-testid="batch-approve"
-                disabled={!attest || selectedIds.length === 0}
-                onClick={() => void approve()}
-              >
-                Batch approve ({selectedIds.length})
-              </button>
-              <button type="button" onClick={() => void load()}>
-                Refresh
-              </button>
-              <span className="timing">
-                open {openSeconds.toFixed(0)}s
-                {current.review_seconds ? ` · last review ${current.review_seconds.toFixed(1)}s` : ""}
-              </span>
-              {status && <span className="timing">{status}</span>}
-            </div>
-
-            <div className="actions">
-              <label>
-                Reason
-                <select value={reason} onChange={(e) => setReason(e.target.value)}>
-                  {REASONS.map((r) => (
-                    <option key={r} value={r}>
-                      {r}
-                    </option>
-                  ))}
-                </select>
-              </label>
-              <label className="grow">
-                Note
-                <input
-                  data-testid="review-note"
-                  value={note}
-                  onChange={(e) => setNote(e.target.value)}
-                  placeholder="Why this decision"
-                />
-              </label>
-              <button type="button" data-testid="reject" disabled={isStaged(current.status)} onClick={() => void decide("reject")}>
-                Reject
-              </button>
-              <button type="button" data-testid="defer" disabled={isStaged(current.status)} onClick={() => void decide("defer")}>
-                Defer
-              </button>
-              <button type="button" data-testid="query" disabled={isStaged(current.status)} onClick={() => void decide("query")}>
-                Query client
-              </button>
-            </div>
-
-            <div>
-              <strong>
-                {clientName(current.client_id)}
-                {clientRecord?.abn ? ` · ABN ${formatABN(clientRecord.abn)}` : ""} · {STATUS_LABEL[current.status] ?? current.status}
-              </strong>
-              <div className="meta">mock extract {(current.confidence || 0).toFixed(2)}</div>
-              {(current.decision_reason || current.decision_note) && (
-                <div className="meta">
-                  {current.decision_reason}
-                  {current.decision_note ? ` · ${current.decision_note}` : ""}
+            <div className="workbench-head">
+              <div className="workbench-title">
+                <div>
+                  <h2>{current.extraction.supplier_name || current.id}</h2>
+                  <div className="meta">
+                    <span className="client-chip">{clientName(current.client_id)}</span>
+                    {clientRecord?.abn ? (
+                      <>
+                        {" · "}
+                        <span className="abn">ABN {formatABN(clientRecord.abn)}</span>
+                      </>
+                    ) : null}
+                    {" · "}
+                    <span className="invoice-no">{current.extraction.invoice_number || "—"}</span>
+                    {" · "}
+                    <span className={`badge ${statusTone(current.status)}`}>{STATUS_LABEL[current.status] ?? current.status}</span>
+                  </div>
                 </div>
-              )}
-              {buyerLine && !buyerLine.match && (
-                <div className="warn" data-testid="buyer-warning">
-                  Total is {formatDerivation(buyerLine.stated, "money")} against the{" "}
-                  {formatDerivation(buyerLine.computed, "money")} buyer threshold, and the buyer name or ABN is missing.
-                </div>
-              )}
-              {buyerOffClient && (
-                <div className="warn" data-testid="buyer-warning">
-                  Buyer ABN does not match {clientName(current.client_id)}.
-                </div>
-              )}
-            </div>
-
-            <DerivationPanel
-              view={shown}
-              invoice={current.extraction.invoice_number || ""}
-              supplier={current.extraction.supplier_name || ""}
-            />
-
-            <div data-testid="staged-bill">
-              <strong>Staged bill</strong>
-              {current.staged_bill ? (
-                <div className="draft-note">
-                  <div>Draft only. This demo cannot lodge, pay, or finalise a bill.</div>
-                  <dl className="facts">
-                    <dt>Status</dt>
-                    <dd>{current.staged_bill.status || "DRAFT"}</dd>
-                    <dt>Ledger id</dt>
-                    <dd>{current.staged_ledger_id}</dd>
-                    <dt>Contact</dt>
-                    <dd>{current.staged_bill.contact_name}</dd>
-                    <dt>Invoice</dt>
-                    <dd>{current.staged_bill.invoice_number}</dd>
-                    <dt>Date</dt>
-                    <dd>{current.staged_bill.date ? auDate(current.staged_bill.date) : "—"}</dd>
-                    <dt>Ex-GST</dt>
-                    <dd>{aud(current.staged_bill.line_amount)}</dd>
-                    <dt>GST</dt>
-                    <dd>{aud(current.staged_bill.gst_amount)}</dd>
-                    <dt>Total</dt>
-                    <dd>{aud(current.staged_bill.total)}</dd>
-                    <dt>Account</dt>
-                    <dd>
-                      {current.staged_bill.account_code} · {current.staged_bill.tax_type}
-                    </dd>
-                  </dl>
-                </div>
-              ) : (
-                <div className="meta">Not staged. Approval creates a draft bill only.</div>
-              )}
-            </div>
-
-            {fraudChecks(current).length > 0 && (
-              <div data-testid="fraud-panel">
-                <span className={`badge ${fraudBlocks(current) ? "fraud" : "warn"}`}>
-                  {fraudBlocks(current) ? "Fraud" : "Fraud warning"}
+                <span className="timing">
+                  open {openSeconds.toFixed(0)}s
+                  {current.review_seconds ? ` · last review ${current.review_seconds.toFixed(1)}s` : ""}
                 </span>
-                <p>
-                  {fraudBlocks(current)
-                    ? "A blocking fraud flag cannot be batch-approved. An override needs a reason and the attestation, and it is written to the audit trail. Overriding stages a draft. It does not pay the supplier."
-                    : "These fraud warnings do not block approval. Read the evidence before you include the bill in a batch."}
-                </p>
-                {fraudChecks(current).map((c) => (
-                  <div key={c.check_id} className={c.verdict === "FAIL" ? "check bad" : "check warn"}>
-                    <div className="title">
-                      {checkLabel(c.check_id)}{" "}
-                      <span className="meta">{c.severity === "warn" ? "warn" : "block"}</span>
-                    </div>
-                    <div className="meta">{c.check_id}</div>
-                    {c.detail && <div>{c.detail}</div>}
-                    <dl className="facts">
-                      {Object.entries(c.computed ?? {}).map(([key, value]) => (
-                        <FragmentRow key={`f-${key}`} k={key} value={value} />
-                      ))}
-                    </dl>
-                  </div>
-                ))}
-                {canOverrideFraud(current) && (
-                  <div className="actions">
-                    <button
-                      type="button"
-                      className="primary"
-                      data-testid="fraud-override"
-                      disabled={!attest || !reason.trim()}
-                      onClick={() => void overrideFraud()}
-                    >
-                      Override and approve
-                    </button>
-                  </div>
-                )}
+              </div>
+              <div className="actions">
+                <label className="attest">
+                  <input
+                    type="checkbox"
+                    checked={attest}
+                    onChange={(e) => setAttest(e.target.checked)}
+                  />
+                  I attest I reviewed the invoice on screen
+                </label>
+                <label>
+                  Reviewer
+                  <input
+                    data-testid="reviewer"
+                    value={reviewer}
+                    placeholder="Your name"
+                    onChange={(e) => setReviewer(e.target.value)}
+                  />
+                </label>
+                <button
+                  className="primary"
+                  data-testid="batch-approve"
+                  disabled={!attest || selectedIds.length === 0}
+                  onClick={() => void approve()}
+                >
+                  Batch approve ({selectedIds.length})
+                </button>
+                <button type="button" onClick={() => void load()}>
+                  Refresh
+                </button>
+                {status && <span className="timing">{status}</span>}
+              </div>
+              {approveBlockedReason && (
+                <div className="disabled-reason">{approveBlockedReason}</div>
+              )}
+              <div className="actions">
+                <label>
+                  Reason
+                  <select value={reason} onChange={(e) => setReason(e.target.value)}>
+                    {REASONS.map((r) => (
+                      <option key={r} value={r}>
+                        {REASON_LABEL[r] ?? r}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+                <label className="grow">
+                  Note
+                  <input
+                    data-testid="review-note"
+                    value={note}
+                    onChange={(e) => setNote(e.target.value)}
+                    placeholder="Why this decision"
+                  />
+                </label>
+                <button type="button" className="danger" data-testid="reject" disabled={isStaged(current.status)} onClick={() => void decide("reject")}>
+                  Reject
+                </button>
+                <button type="button" data-testid="defer" disabled={isStaged(current.status)} onClick={() => void decide("defer")}>
+                  Defer
+                </button>
+                <button type="button" data-testid="query" disabled={isStaged(current.status)} onClick={() => void decide("query")}>
+                  Query client
+                </button>
+              </div>
+            </div>
+
+            <div className="tabs" role="tablist" aria-label="Review sections">
+              {(
+                [
+                  ["review", "Review & GST"],
+                  ["source", "Source Invoice"],
+                  ["fraud", "Fraud & Risk"],
+                  ["audit", "Audit Trail"],
+                ] as const
+              ).map(([id, label]) => (
+                <button
+                  key={id}
+                  type="button"
+                  role="tab"
+                  data-testid={`tab-${id}`}
+                  aria-selected={tab === id}
+                  onClick={() => setTab(id)}
+                >
+                  {label}
+                </button>
+              ))}
+            </div>
+
+            {(current.decision_reason || current.decision_note) && (
+              <div className="meta">
+                {current.decision_reason}
+                {current.decision_note ? ` · ${current.decision_note}` : ""}
+              </div>
+            )}
+            {buyerLine && !buyerLine.match && (
+              <div className="warn" data-testid="buyer-warning">
+                Total is {formatDerivation(buyerLine.stated, "money")} against the{" "}
+                {formatDerivation(buyerLine.computed, "money")} buyer threshold, and the buyer name or ABN is missing.
+              </div>
+            )}
+            {buyerOffClient && (
+              <div className="warn" data-testid="buyer-warning">
+                Buyer ABN does not match {clientName(current.client_id)}.
               </div>
             )}
 
-            <div data-testid="check-fail">
-              {failedChecks(current).filter((c) => !c.check_id.startsWith("CHK-FRAUD-")).length === 0 ? (
-                <div className="meta">
-                  {fraudBlocks(current) ? "Other checks did not block." : "No blocking checks."}
-                </div>
-              ) : (
-                failedChecks(current)
-                  .filter((c) => !c.check_id.startsWith("CHK-FRAUD-"))
-                  .map((c) => (
-                  <div key={c.check_id} className="check bad">
-                    <div className="title">{checkLabel(c.check_id)}</div>
-                    <div className="meta">{c.check_id}</div>
-                    {c.detail && <div>{c.detail}</div>}
-                    <dl className="facts">
-                      {Object.entries(c.computed ?? {}).map(([key, value]) => (
-                        <FragmentRow key={`c-${key}`} k={key} value={value} />
-                      ))}
-                      {Object.entries(c.expected ?? {}).map(([key, value]) => (
-                        <FragmentRow key={`e-${key}`} k={key} value={value} expected />
-                      ))}
-                    </dl>
-                  </div>
-                ))
-              )}
-              <details className="passes">
-                <summary>
-                  {(current.check_results ?? []).filter((c) => c.verdict === "pass").length} checks passed
-                </summary>
-                <ul>
-                  {(current.check_results ?? [])
-                    .filter((c) => c.verdict === "pass")
-                    .map((c) => (
-                      <li key={c.check_id}>
-                        {checkLabel(c.check_id)} <span className="meta">{c.check_id}</span>
-                      </li>
-                    ))}
-                </ul>
-              </details>
-            </div>
-
-            <div className="compare" data-testid="extraction-panel">
-              <div>
-                <div className="actions">
-                  <strong>Extracted fields</strong>
-                  {!editing && !isStaged(current.status) && (
-                    <button type="button" data-testid="edit" onClick={() => setEditing(true)}>
-                      Edit / recode
-                    </button>
-                  )}
-                  {!editing && !isStaged(current.status) && current.status !== "pending_review" && (
-                    <button type="button" data-testid="recheck" onClick={() => void recheck()}>
-                      Re-check
-                    </button>
-                  )}
-                </div>
-                {!editing ? (
-                  <dl className="facts">
-                    <Fact label="Supplier" display={current.extraction.supplier_name || "—"} raw={current.extraction.supplier_name || ""} doc={pick(doc, ["supplier", "supplier_name"])} same={sameText} />
-                    <Fact label="ABN" display={formatABN(current.extraction.supplier_abn)} raw={current.extraction.supplier_abn || ""} doc={pick(doc, ["abn", "supplier_abn"])} same={sameABN} />
-                    <Fact label="Invoice" display={current.extraction.invoice_number || "—"} raw={current.extraction.invoice_number || ""} doc={pick(doc, ["invoice", "invoice_number"])} same={sameText} />
-                    <Fact label="Date" display={current.extraction.issue_date ? auDate(current.extraction.issue_date) : "—"} raw={current.extraction.issue_date || ""} doc={pick(doc, ["date", "issue_date"])} same={sameDate} />
-                    <Fact label="Description" display={current.extraction.description || "—"} raw={current.extraction.description || ""} doc={pick(doc, ["description"])} same={sameText} />
-                    <Fact label="Ex-GST" display={aud(current.extraction.line_amount_ex_gst)} raw={current.extraction.line_amount_ex_gst || ""} doc={pick(doc, ["ex-gst", "ex_gst", "ex gst"])} same={sameMoney} />
-                    <Fact label="GST" display={aud(current.extraction.gst_amount)} raw={current.extraction.gst_amount || ""} doc={pick(doc, ["gst", "gst_amount"])} same={sameMoney} />
-                    <Fact label="Total" display={aud(current.extraction.total_inc_gst)} raw={current.extraction.total_inc_gst || ""} doc={pick(doc, ["total", "total_inc_gst"])} same={sameMoney} />
-                    <Fact label="Account" display={`${current.extraction.account_code || "—"}${accountName ? ` ${accountName}` : ""}`} raw={current.extraction.account_code || ""} doc={pick(doc, ["account", "account_code"])} same={sameText} />
-                    <Fact label="Tax code" display={current.extraction.tax_code || "—"} raw={current.extraction.tax_code || ""} doc={pick(doc, ["tax code", "tax_code"])} same={sameText} />
-                    <Fact label="Buyer" display={current.extraction.buyer_name || "—"} raw={current.extraction.buyer_name || ""} doc={pick(doc, ["buyer", "buyer_name"])} same={sameText} />
-                    <Fact label="Buyer ABN" display={formatABN(current.extraction.buyer_abn)} raw={current.extraction.buyer_abn || ""} doc={pick(doc, ["buyer abn", "buyer_abn"])} same={sameABN} />
-                  </dl>
-                ) : (
-                  <div className="edit-grid">
-                    {(
-                      [
-                        ["supplier_name", "Supplier"],
-                        ["supplier_abn", "ABN"],
-                        ["invoice_number", "Invoice"],
-                        ["issue_date", "Date"],
-                        ["description", "Description"],
-                        ["line_amount_ex_gst", "Ex-GST"],
-                        ["gst_amount", "GST"],
-                        ["total_inc_gst", "Total"],
-                        ["buyer_name", "Buyer"],
-                        ["buyer_abn", "Buyer ABN"],
-                      ] as const
-                    ).map(([key, label]) => (
-                      <label key={key}>
-                        {label}
-                        <input
-                          value={draft[key]}
-                          onChange={(e) => setDraft((d) => ({ ...d, [key]: e.target.value }))}
-                        />
-                      </label>
-                    ))}
-                    <label>
-                      Account
-                      <select
-                        ref={accountRef}
-                        data-testid="account-code"
-                        value={draft.account_code}
-                        onChange={(e) => setDraft((d) => ({ ...d, account_code: e.target.value }))}
-                      >
-                        {draft.account_code && !accounts.some((a) => a.code === draft.account_code) && (
-                          <option value={draft.account_code}>{draft.account_code}</option>
-                        )}
-                        {accounts.map((a) => (
-                          <option key={a.code} value={a.code}>
-                            {a.code} {a.name}
-                          </option>
-                        ))}
-                      </select>
-                    </label>
-                    <label>
-                      Tax code
-                      <select
-                        data-testid="tax-code"
-                        value={draft.tax_code}
-                        onChange={(e) => setDraft((d) => ({ ...d, tax_code: e.target.value }))}
-                      >
-                        {taxOptions.map((code) => (
-                          <option key={code} value={code}>
-                            {code}
-                          </option>
-                        ))}
-                      </select>
-                    </label>
-                    {gstLine?.computed && (
-                      <div className="meta" data-testid="gst-hint">
-                        Checks Engine expects GST {formatDerivation(gstLine.computed, "money")}
-                        {gstLine.formula === "round(ex_gst / 10, 2)"
-                          ? " (10% of ex-GST)"
-                          : ` (${gstLine.formula})`}
-                        .
+            {tab === "review" && (
+              <>
+                <div data-testid="check-fail">
+                  {failedChecks(current).filter((c) => !c.check_id.startsWith("CHK-FRAUD-")).length === 0 ? (
+                    <div className="meta">
+                      {fraudBlocks(current) ? "Other checks did not block." : "No blocking checks."}
+                    </div>
+                  ) : (
+                    failedChecks(current)
+                      .filter((c) => !c.check_id.startsWith("CHK-FRAUD-"))
+                      .map((c) => (
+                      <div key={c.check_id} className="check bad">
+                        <div className="title">{checkLabel(c.check_id)}</div>
+                        <div className="rule-id">{c.check_id}</div>
+                        {c.detail && <div>{c.detail}</div>}
+                        <dl className="facts">
+                          {Object.entries(c.computed ?? {}).map(([key, value]) => (
+                            <FragmentRow key={`c-${key}`} k={key} value={value} />
+                          ))}
+                          {Object.entries(c.expected ?? {}).map(([key, value]) => (
+                            <FragmentRow key={`e-${key}`} k={key} value={value} expected />
+                          ))}
+                        </dl>
                       </div>
-                    )}
-                    <div className="actions">
-                      <button type="button" className="primary" data-testid="save-recheck" onClick={() => void saveRecode()}>
-                        Save & re-check
+                    ))
+                  )}
+                  <details className="passes">
+                    <summary>
+                      {(current.check_results ?? []).filter((c) => c.verdict === "pass").length} checks passed
+                    </summary>
+                    <ul>
+                      {(current.check_results ?? [])
+                        .filter((c) => c.verdict === "pass")
+                        .map((c) => (
+                          <li key={c.check_id}>
+                            {checkLabel(c.check_id)} <span className="rule-id">{c.check_id}</span>
+                          </li>
+                        ))}
+                    </ul>
+                  </details>
+                </div>
+
+                <DerivationPanel
+                  view={shown}
+                  invoice={current.extraction.invoice_number || ""}
+                  supplier={current.extraction.supplier_name || ""}
+                />
+
+                <div data-testid="staged-bill">
+                  <strong>Staged bill</strong>
+                  {current.staged_bill ? (
+                    <div className="draft-note">
+                      <div>Draft only. This demo cannot lodge, pay, or finalise a bill.</div>
+                      <dl className="facts">
+                        <dt>Status</dt>
+                        <dd>{current.staged_bill.status || "DRAFT"}</dd>
+                        <dt>Ledger id</dt>
+                        <dd className="hash">{current.staged_ledger_id}</dd>
+                        <dt>Contact</dt>
+                        <dd>{current.staged_bill.contact_name}</dd>
+                        <dt>Invoice</dt>
+                        <dd className="invoice-no">{current.staged_bill.invoice_number}</dd>
+                        <dt>Date</dt>
+                        <dd className="date">{current.staged_bill.date ? auDate(current.staged_bill.date) : "—"}</dd>
+                        <dt>Ex-GST</dt>
+                        <dd className="money">{aud(current.staged_bill.line_amount)}</dd>
+                        <dt>GST</dt>
+                        <dd className="money">{aud(current.staged_bill.gst_amount)}</dd>
+                        <dt>Total</dt>
+                        <dd className="money">{aud(current.staged_bill.total)}</dd>
+                        <dt>Account</dt>
+                        <dd>
+                          {current.staged_bill.account_code} · {current.staged_bill.tax_type}
+                        </dd>
+                      </dl>
+                    </div>
+                  ) : (
+                    <div className="meta">Not staged. Approval creates a draft bill only.</div>
+                  )}
+                </div>
+              </>
+            )}
+
+            {tab === "source" && (
+              <div className="compare" data-testid="extraction-panel">
+                <div>
+                  <div className="actions">
+                    <strong>Extracted fields</strong>
+                    {!editing && !isStaged(current.status) && (
+                      <button type="button" data-testid="edit" onClick={() => setEditing(true)}>
+                        Edit / recode
                       </button>
-                      <button type="button" onClick={() => setEditing(false)}>
-                        Cancel
+                    )}
+                    {!editing && !isStaged(current.status) && current.status !== "pending_review" && (
+                      <button type="button" data-testid="recheck" onClick={() => void recheck()}>
+                        Re-check
+                      </button>
+                    )}
+                  </div>
+                  {!editing ? (
+                    <dl className="facts">
+                      <Fact label="Supplier" display={current.extraction.supplier_name || "—"} raw={current.extraction.supplier_name || ""} doc={pick(doc, ["supplier", "supplier_name"])} same={sameText} />
+                      <Fact label="ABN" display={formatABN(current.extraction.supplier_abn)} raw={current.extraction.supplier_abn || ""} doc={pick(doc, ["abn", "supplier_abn"])} same={sameABN} />
+                      <Fact label="Invoice" display={current.extraction.invoice_number || "—"} raw={current.extraction.invoice_number || ""} doc={pick(doc, ["invoice", "invoice_number"])} same={sameText} />
+                      <Fact label="Date" display={current.extraction.issue_date ? auDate(current.extraction.issue_date) : "—"} raw={current.extraction.issue_date || ""} doc={pick(doc, ["date", "issue_date"])} same={sameDate} />
+                      <Fact label="Description" display={current.extraction.description || "—"} raw={current.extraction.description || ""} doc={pick(doc, ["description"])} same={sameText} />
+                      <Fact label="Ex-GST" display={aud(current.extraction.line_amount_ex_gst)} raw={current.extraction.line_amount_ex_gst || ""} doc={pick(doc, ["ex-gst", "ex_gst", "ex gst"])} same={sameMoney} />
+                      <Fact label="GST" display={aud(current.extraction.gst_amount)} raw={current.extraction.gst_amount || ""} doc={pick(doc, ["gst", "gst_amount"])} same={sameMoney} />
+                      <Fact label="Total" display={aud(current.extraction.total_inc_gst)} raw={current.extraction.total_inc_gst || ""} doc={pick(doc, ["total", "total_inc_gst"])} same={sameMoney} />
+                      <Fact label="Account" display={`${current.extraction.account_code || "—"}${accountName ? ` ${accountName}` : ""}`} raw={current.extraction.account_code || ""} doc={pick(doc, ["account", "account_code"])} same={sameText} />
+                      <Fact label="Tax code" display={current.extraction.tax_code || "—"} raw={current.extraction.tax_code || ""} doc={pick(doc, ["tax code", "tax_code"])} same={sameText} />
+                      <Fact label="Buyer" display={current.extraction.buyer_name || "—"} raw={current.extraction.buyer_name || ""} doc={pick(doc, ["buyer", "buyer_name"])} same={sameText} />
+                      <Fact label="Buyer ABN" display={formatABN(current.extraction.buyer_abn)} raw={current.extraction.buyer_abn || ""} doc={pick(doc, ["buyer abn", "buyer_abn"])} same={sameABN} />
+                    </dl>
+                  ) : (
+                    <div className="edit-grid">
+                      {(
+                        [
+                          ["supplier_name", "Supplier"],
+                          ["supplier_abn", "ABN"],
+                          ["invoice_number", "Invoice"],
+                          ["issue_date", "Date"],
+                          ["description", "Description"],
+                          ["line_amount_ex_gst", "Ex-GST"],
+                          ["gst_amount", "GST"],
+                          ["total_inc_gst", "Total"],
+                          ["buyer_name", "Buyer"],
+                          ["buyer_abn", "Buyer ABN"],
+                        ] as const
+                      ).map(([key, label]) => (
+                        <label key={key}>
+                          {label}
+                          <input
+                            value={draft[key]}
+                            onChange={(e) => setDraft((d) => ({ ...d, [key]: e.target.value }))}
+                          />
+                        </label>
+                      ))}
+                      <label>
+                        Account
+                        <select
+                          ref={accountRef}
+                          data-testid="account-code"
+                          value={draft.account_code}
+                          onChange={(e) => setDraft((d) => ({ ...d, account_code: e.target.value }))}
+                        >
+                          {draft.account_code && !accounts.some((a) => a.code === draft.account_code) && (
+                            <option value={draft.account_code}>{draft.account_code}</option>
+                          )}
+                          {accounts.map((a) => (
+                            <option key={a.code} value={a.code}>
+                              {a.code} {a.name}
+                            </option>
+                          ))}
+                        </select>
+                      </label>
+                      <label>
+                        Tax code
+                        <select
+                          data-testid="tax-code"
+                          value={draft.tax_code}
+                          onChange={(e) => setDraft((d) => ({ ...d, tax_code: e.target.value }))}
+                        >
+                          {taxOptions.map((code) => (
+                            <option key={code} value={code}>
+                              {code}
+                            </option>
+                          ))}
+                        </select>
+                      </label>
+                      {gstLine?.computed && (
+                        <div className="meta" data-testid="gst-hint">
+                          Checks Engine expects GST {formatDerivation(gstLine.computed, "money")}
+                          {gstLine.formula === "round(ex_gst / 10, 2)"
+                            ? " (10% of ex-GST)"
+                            : ` (${gstLine.formula})`}
+                          .
+                        </div>
+                      )}
+                      <div className="actions">
+                        <button type="button" className="primary" data-testid="save-recheck" onClick={() => void saveRecode()}>
+                          Save & re-check
+                        </button>
+                        <button type="button" onClick={() => setEditing(false)}>
+                          Cancel
+                        </button>
+                      </div>
+                    </div>
+                  )}
+                </div>
+                <div>
+                  <strong>Source document</strong>
+                  <div className="meta">{baseName(current.source_ref)}</div>
+                  <pre className="paper" data-testid="source-doc">{current.source_text || "(no text)"}</pre>
+                </div>
+              </div>
+            )}
+
+            {tab === "fraud" && (
+              fraudChecks(current).length > 0 ? (
+                <div data-testid="fraud-panel">
+                  <div className={`callout ${fraudBlocks(current) ? "block" : "warn"}`}>
+                    <span className={`badge ${fraudBlocks(current) ? "fraud" : "warn"}`}>
+                      {fraudBlocks(current) ? "Fraud" : "Fraud warning"}
+                    </span>
+                    <p>
+                      {fraudBlocks(current)
+                        ? "A blocking fraud flag cannot be batch-approved. An override needs a reason and the attestation, and it is written to the audit trail. Overriding stages a draft. It does not pay the supplier."
+                        : "These fraud warnings do not block approval. Read the evidence before you include the bill in a batch."}
+                    </p>
+                  </div>
+                  {fraudChecks(current).map((c) => (
+                    <div key={c.check_id} className={c.verdict === "FAIL" ? "check bad" : "check warn"}>
+                      <div className="title">
+                        {checkLabel(c.check_id)}{" "}
+                        <span className="meta">{c.severity === "warn" ? "Needs attention" : "Blocks approval"}</span>
+                      </div>
+                      <div className="rule-id">{c.check_id}</div>
+                      {c.detail && <div>{c.detail}</div>}
+                      <dl className="facts">
+                        {Object.entries(c.computed ?? {}).map(([key, value]) => (
+                          <FragmentRow key={`f-${key}`} k={key} value={value} />
+                        ))}
+                      </dl>
+                    </div>
+                  ))}
+                  {canOverrideFraud(current) && (
+                    <div className="actions">
+                      <button
+                        type="button"
+                        className="primary"
+                        data-testid="fraud-override"
+                        disabled={!attest || !reason.trim()}
+                        onClick={() => void overrideFraud()}
+                      >
+                        Override and approve
                       </button>
                     </div>
-                  </div>
+                  )}
+                </div>
+              ) : (
+                <div className="empty" data-testid="fraud-panel">No fraud flags on this invoice.</div>
+              )
+            )}
+
+            {tab === "audit" && (
+              <div data-testid="audit-trail">
+                <strong>Audit trail</strong>
+                {provenance.length === 0 ? (
+                  <div className="meta">No provenance recorded for this item.</div>
+                ) : (
+                  <ol className="trail">
+                    {provenance.map((row, idx) => {
+                      const event = String(row.record?.event ?? "event");
+                      const extra = [
+                        row.record?.playbook_version ? `playbook ${row.record.playbook_version}` : "",
+                        row.record?.step_id,
+                        row.record?.outcome,
+                        row.record?.decision,
+                        row.record?.reason,
+                        row.record?.note,
+                        row.record?.status,
+                      ]
+                        .filter((part) => typeof part === "string" && part !== "")
+                        .join(" · ");
+                      const derivationHash =
+                        typeof row.record?.derivation_sha256 === "string" ? row.record.derivation_sha256 : "";
+                      return (
+                        <li key={`${row.hash ?? idx}`}>
+                          <div>{EVENT_LABEL[event] ?? event}</div>
+                          {extra && <div className="meta">{extra}</div>}
+                          {derivationHash && (
+                            <div className="meta hash" data-testid="derivation-hash">
+                              Derivation {derivationHash.slice(0, 12)}
+                            </div>
+                          )}
+                          <div className="meta">
+                            <span className="date">{row.created_at ? auDateTime(row.created_at) : ""}</span>
+                            {row.hash ? (
+                              <>
+                                {" · "}
+                                <span className="hash">{row.hash.slice(0, 12)}</span>
+                              </>
+                            ) : null}
+                          </div>
+                        </li>
+                      );
+                    })}
+                  </ol>
                 )}
               </div>
-              <div>
-                <strong>Source document</strong>
-                <div className="meta">{baseName(current.source_ref)}</div>
-                <pre className="paper" data-testid="source-doc">{current.source_text || "(no text)"}</pre>
-              </div>
-            </div>
-
-            <div data-testid="audit-trail">
-              <strong>Audit trail</strong>
-              {provenance.length === 0 ? (
-                <div className="meta">No provenance recorded for this item.</div>
-              ) : (
-                <ol className="trail">
-                  {provenance.map((row, idx) => {
-                    const event = String(row.record?.event ?? "event");
-                    const extra = [
-                      row.record?.playbook_version ? `playbook ${row.record.playbook_version}` : "",
-                      row.record?.step_id,
-                      row.record?.outcome,
-                      row.record?.decision,
-                      row.record?.reason,
-                      row.record?.note,
-                      row.record?.status,
-                    ]
-                      .filter((part) => typeof part === "string" && part !== "")
-                      .join(" · ");
-                    const derivationHash =
-                      typeof row.record?.derivation_sha256 === "string" ? row.record.derivation_sha256 : "";
-                    return (
-                      <li key={`${row.hash ?? idx}`}>
-                        <div>{EVENT_LABEL[event] ?? event}</div>
-                        {extra && <div className="meta">{extra}</div>}
-                        {derivationHash && (
-                          <div className="meta" data-testid="derivation-hash">
-                            Derivation {derivationHash.slice(0, 12)}
-                          </div>
-                        )}
-                        <div className="meta">
-                          {row.created_at ? auDateTime(row.created_at) : ""}
-                          {row.hash ? ` · ${row.hash.slice(0, 12)}` : ""}
-                        </div>
-                      </li>
-                    );
-                  })}
-                </ol>
-              )}
-            </div>
+            )}
 
             <p className="footer-note">
               The queue lives in memory on this API. Restarting <code>make demo</code> reloads the
@@ -1401,6 +1571,7 @@ export default function ReviewPage() {
           </div>
         )}
       </section>
+    </div>
     </div>
   );
 }
@@ -1412,7 +1583,12 @@ function DerivationPanel(props: { view: DerivationView | null; invoice: string; 
       <strong>Checked derivations</strong>
       <div className="meta">
         {props.supplier || "Invoice"}
-        {props.invoice ? ` · ${props.invoice}` : ""}
+        {props.invoice ? (
+          <>
+            {" · "}
+            <span className="invoice-no">{props.invoice}</span>
+          </>
+        ) : null}
         {" · "}
         Computed by the API. Approval stores the hash of this table.
       </div>
@@ -1459,7 +1635,12 @@ function DerivationPanel(props: { view: DerivationView | null; invoice: string; 
           </div>
           <div className="meta">
             Highlighted rows are the ones to check. On a threshold row, difference is the gap to the threshold.
-            {view.sha256 ? ` View ${view.sha256.slice(0, 12)}.` : ""}
+            {view.sha256 ? (
+              <>
+                {" "}
+                View <span className="hash">{view.sha256.slice(0, 12)}</span>.
+              </>
+            ) : null}
           </div>
         </>
       )}
